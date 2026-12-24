@@ -1,0 +1,19 @@
+[package]
+name = "rsswind"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Direct GPU-rendered CSS and Tailwind CSS v4 UI engine for Rust"
+repository = "https://github.com/AriajSarkar/rsswind"
+documentation = "https://docs.rs/rsswind"
+readme = "README.md"
+keywords = ["tailwind", "css", "gpu", "ui", "wgpu"]
+categories = ["gui", "rendering::graphics-api"]
+exclude = [".handoff", ".gitignore"]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = "deny"
+pedantic = "warn"
