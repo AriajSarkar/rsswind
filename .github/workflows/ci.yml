@@ -41,6 +41,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            libfontconfig1-dev \
             libxkbcommon-dev \
             libwayland-dev \
             pkg-config
@@ -65,6 +66,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libvulkan1 \
             mesa-vulkan-drivers \
+            libfontconfig1-dev \
             libxkbcommon-dev \
             libwayland-dev \
             pkg-config
@@ -85,6 +87,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            libfontconfig1-dev \
             libxkbcommon-dev \
             libwayland-dev \
             pkg-config
