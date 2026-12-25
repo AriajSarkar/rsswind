@@ -1,0 +1,38 @@
+NOTICE
+
+rsswind
+Copyright (c) 2026 AriajSarkar
+
+This project is dual-licensed under either of:
+- Apache License, Version 2.0 (LICENSE-APACHE or https://www.apache.org/licenses/LICENSE-2.0)
+- MIT License (LICENSE-MIT or https://opensource.org/licenses/MIT)
+
+at your option.
+
+-------------------------------------------------------------------------------
+Third-Party Notices
+-------------------------------------------------------------------------------
+
+1. Mozilla Public License 2.0 (MPL-2.0) — Unmodified Upstream Crates
+
+Depending on enabled features and resolved dependencies, rsswind builds on
+unmodified releases of the following MPL-2.0 crate:
+
+- cssparser (CSS Syntax Level 3 tokenizer and parser)
+
+MPL-2.0 is a weak file-level copyleft license. These crates are consumed
+unmodified; rsswind's own source files remain licensed under MIT OR Apache-2.0.
+If you redistribute binaries containing MPL-2.0 crates, preserve this notice
+and ensure source code for those MPL-2.0 crates remains available from their
+respective upstream repositories or crates.io.
+
+License text: https://www.mozilla.org/en-US/MPL/2.0/
+
+2. Unicode License v3 (Unicode-3.0)
+
+Transitive text and internationalization support (via parley) uses ICU4X:
+
+- icu_* crates (Unicode-3.0)
+
+Copyright (c) 2016-2026 Unicode, Inc. and ICU4X authors.
+License text: https://www.unicode.org/license.txt

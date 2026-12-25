@@ -1,7 +1,12 @@
+[workspace]
+members = [".", "crates/rsswind-testkit"]
+resolver = "3"
+
 [package]
 name = "rsswind"
 version = "0.0.1"
 edition = "2024"
+rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 description = "Direct GPU-rendered CSS and Tailwind CSS v4 UI engine for Rust"
 repository = "https://github.com/AriajSarkar/rsswind"
@@ -9,11 +14,60 @@ documentation = "https://docs.rs/rsswind"
 readme = "README.md"
 keywords = ["tailwind", "css", "gpu", "ui", "wgpu"]
 categories = ["gui", "rendering::graphics-api"]
-exclude = [".handoff", ".gitignore"]
+exclude = [
+    ".github",
+    ".gitignore",
+    "benches",
+    "crates/rsswind-testkit",
+    "deny.toml",
+    "examples",
+    "rustfmt.toml",
+]
+
+[features]
+default = ["cpu"]
+cpu = []
+gpu = ["dep:pollster", "dep:vello_gpu", "dep:wgpu"]
+shell = [
+    "gpu",
+    "dep:accesskit",
+    "dep:accesskit_winit",
+    "dep:arboard",
+    "dep:cursor-icon",
+    "dep:notify",
+    "dep:winit",
+]
+# Opt-in hook for applications that embed fonts explicitly.
+# No proprietary or binary font assets are bundled in this repository.
+bundled-fonts = []
+
+[dependencies]
+color = "0.3.3"
+cssparser = { version = "0.38.0", default-features = false }
+parley = "0.14.0"
+taffy = "0.17.0"
+thiserror = "2"
+vello_cpu = { version = "0.5.0", default-features = false, features = ["std", "text", "u8_pipeline"] }
+
+accesskit = { version = "0.25.2", optional = true }
+accesskit_winit = { version = "0.34.3", optional = true }
+arboard = { version = "3.7.0", features = ["wayland-data-control"], optional = true }
+cursor-icon = { version = "1.2.0", optional = true }
+notify = { version = "9.0.1", optional = true }
+pollster = { version = "1.0.3", optional = true }
+vello_gpu = { version = "0.5.0", default-features = false, features = ["wgpu", "text", "all_shader_features"], optional = true }
+wgpu = { version = "30", optional = true }
+winit = { version = "0.30.13", optional = true }
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 
 [lints.rust]
 unsafe_code = "deny"
 
 [lints.clippy]
-all = "deny"
-pedantic = "warn"
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

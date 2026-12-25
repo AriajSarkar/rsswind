@@ -1,0 +1,63 @@
+# cargo-deny v2 configuration for rsswind
+# Run: cargo deny check
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+# Reject yanked crates; vulnerabilities, unsoundness, and unmaintained advisories
+# follow cargo-deny v2 strict defaults.
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+
+# Strict allowlist: every license not listed here — including AGPL-3.0, GPL-3.0,
+# GPL-2.0, and LGPL-3.0 — as well as unlicensed crates is denied automatically
+# by cargo-deny v2.
+#
+# MPL-2.0 compatibility:
+#   Unmodified upstream crates (stylo, lightningcss, cssparser, selectors) use
+#   MPL-2.0, a weak file-level copyleft license. Static or dynamic linking with
+#   rsswind's MIT OR Apache-2.0 source files is permitted as long as any
+#   modified MPL-2.0 files stay under MPL-2.0 and binary redistributors include
+#   MPL-2.0 notices and source availability (see NOTICE).
+#
+# AGPL avoidance:
+#   Do not add dssim-core (AGPL-3.0) as a direct or dev dependency. Visual diff
+#   testing uses MIT-licensed image-compare (and optional external odiff CLI).
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "MPL-2.0",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "OFL-1.1",
+    "BSL-1.0",
+    "CC0-1.0",
+    "NCSA",
+    "CDLA-Permissive-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "warn"
+allow-wildcard-paths = true
+deny = [
+    { crate = "dssim-core", reason = "AGPL-3.0; use MIT-licensed image-compare for visual diffs" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = [
+    "https://github.com/rust-lang/crates.io-index",
+]
+allow-git = []
