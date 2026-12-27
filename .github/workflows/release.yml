@@ -47,7 +47,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo install cargo-audit --locked
-          cargo audit
+          # Temporary exception matching deny.toml (accesskit_unix 0.24.2 pins zbus ^5.19).
+          cargo audit --ignore RUSTSEC-2026-0724
 
       - name: Resolve release version
         id: release_meta

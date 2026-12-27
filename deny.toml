@@ -9,7 +9,9 @@ version = 2
 # Reject yanked crates; vulnerabilities, unsoundness, and unmaintained advisories
 # follow cargo-deny v2 strict defaults.
 yanked = "deny"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0724", reason = "Transitive via optional feature `shell` (`accesskit_winit 0.34.3` -> `accesskit_unix 0.24.2` pinning `zbus = ^5.19`); client-side AT-SPI session-bus only, no remote/code-exec risk. Remove once AccessKit supports `zbus >= 6.9.0`." },
+]
 
 [licenses]
 version = 2
