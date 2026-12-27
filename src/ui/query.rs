@@ -104,7 +104,8 @@ pub(super) fn effective_tag(node: &Node) -> &str {
     match node.kind {
         NodeKind::Text => "span",
         NodeKind::Button => "button",
-        NodeKind::Input => "input",
+        NodeKind::Input | NodeKind::Checkbox | NodeKind::Radio => "input",
+        NodeKind::Progress => "progress",
         NodeKind::Container | NodeKind::ScrollView => "div",
     }
 }
@@ -241,4 +242,36 @@ pub(super) fn preserve_root_state(
         }
     }
     meta_by_id.into_keys().filter(|id| !matched.contains(id)).collect()
+}
+
+pub(super) fn find_auto_focus(node: &Node) -> Option<NodeId> {
+    if node.disabled {
+        return None;
+    }
+    if node.auto_focus && node.node_id.0 != 0 {
+        return Some(node.node_id);
+    }
+    node.children.iter().find_map(find_auto_focus)
+}
+
+pub(super) fn collect_auto_focus_ids(node: &Node, out: &mut HashSet<NodeId>) {
+    if node.disabled {
+        return;
+    }
+    if node.auto_focus && node.node_id.0 != 0 {
+        out.insert(node.node_id);
+    }
+    for child in &node.children {
+        collect_auto_focus_ids(child, out);
+    }
+}
+
+pub(super) fn find_new_auto_focus(node: &Node, prev: &HashSet<NodeId>) -> Option<NodeId> {
+    if node.disabled {
+        return None;
+    }
+    if node.auto_focus && node.node_id.0 != 0 && !prev.contains(&node.node_id) {
+        return Some(node.node_id);
+    }
+    node.children.iter().find_map(|c| find_new_auto_focus(c, prev))
 }

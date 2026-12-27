@@ -5,19 +5,34 @@ use std::sync::Arc;
 mod color;
 mod effects;
 mod geometry;
+mod interaction;
+mod phase8;
 mod style;
+mod style_enums;
 
-pub use self::color::{Color, ColorSpace, Gradient, GradientStop};
+pub use self::color::{Color, ColorSpace, Gradient, GradientStop, HueArc};
 pub use self::effects::{
-    BoxShadow, DropShadow, MaskSpec, OverflowWrap, RgbaImage, ScrollbarStyle, ScrollbarWidth,
-    TextAaMode, TextAlign, TextOverflow, TextShadow, TextStyle, WhiteSpace,
+    BlendMode, BoxShadow, DropShadow, FilterOps, MaskMode, MaskSpec, OverflowWrap, RgbaImage,
+    TEXT_DECO_LINE_THROUGH, TEXT_DECO_OVERLINE, TEXT_DECO_UNDERLINE, TextAaMode, TextAlign,
+    TextBoxEdge, TextBoxTrim, TextOverflow, TextShadow, TextStyle, TextTransform, TextWrap,
+    WhiteSpace, WordBreak,
 };
 pub use self::geometry::{
     BorderSide, Borders, CornerRadii, EdgeSizes, LineStyle, NodeId, Outline, Rect, Transform2D,
 };
+pub use self::interaction::{
+    BackgroundClip, OverscrollBehavior, ResizeMode, ScrollBehavior, ScrollSnapAlign,
+    ScrollSnapType, ScrollbarStyle, ScrollbarWidth, UserSelect,
+};
+pub use self::phase8::{
+    AppearanceMode, BgAttachment, BgRepeat, BgSize, ForcedColorAdjust, HyphensMode,
+    ListStylePosition, ListStyleType, MaskComposite, RingSpec, WillChange,
+};
 pub use self::style::{
-    AlignMode, BoxSizing, ComputedStyle, ContainerType, CursorKind, DisplayMode, FlexDirection,
-    JustifyMode, ObjectFit, OverflowMode, PositionMode, TransitionSpec,
+    AlignMode, AnimDirection, AnimFillMode, AnimPlayState, AnimationSpec, BoxSizing, ComputedStyle,
+    ContainerType, CursorKind, DisplayMode, FlexDirection, GridAutoFlow, GridSpan, GridTrack,
+    IntrinsicSize, JustifyMode, ObjectFit, OverflowMode, PositionMode, TransitionSpec,
+    VerticalAlign, Visibility,
 };
 
 /// Resolved layout and style output consumed by paint, hit-testing, and accessibility.

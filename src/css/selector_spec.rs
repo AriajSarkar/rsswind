@@ -1,11 +1,90 @@
 //! CSS Selectors 4 specificity computation for `:is()`, `:not()`, `:where()`, and variants.
 
 use super::media::CustomVariant;
-use super::selector::Specificity;
+use super::selector::{ElementState, Specificity};
 use super::selector_scan::{
     for_each_top_level_comma, has_combinator_byte, maybe_expand_variant, read_balanced, read_ident,
     tokenize_combinators,
 };
+
+pub(super) fn match_structural_pseudo(elem: &ElementState, pseudo: &str) -> bool {
+    let has_sib = elem.sibling_count > 0;
+    let has_type = elem.type_count > 0;
+    match pseudo {
+        "first-child" => (has_sib && elem.sibling_index == 0) || (!has_sib && elem.is_first_child),
+        "last-child" => {
+            (has_sib && elem.sibling_index + 1 == elem.sibling_count)
+                || (!has_sib && elem.is_last_child)
+        }
+        "only-child" => {
+            (has_sib && elem.sibling_count == 1)
+                || (!has_sib && elem.is_first_child && elem.is_last_child)
+        }
+        "first-of-type" => {
+            (has_type && elem.type_index == 0)
+                || (!has_type
+                    && !elem.prev_siblings.iter().any(|s| s.tag.eq_ignore_ascii_case(&elem.tag)))
+        }
+        "last-of-type" => {
+            (has_type && elem.type_index + 1 == elem.type_count)
+                || (!has_type && elem.is_last_child)
+        }
+        "only-of-type" => {
+            (has_type && elem.type_count == 1)
+                || (!has_type && elem.is_first_child && elem.is_last_child)
+        }
+        "empty" => elem.is_empty || elem.attrs.get("data-empty").is_some_and(|v| v == "true"),
+        "placeholder-shown" => {
+            elem.placeholder_shown
+                || elem.attrs.get("data-placeholder-shown").is_some_and(|v| v == "true")
+                || elem.attrs.get("value").is_some_and(String::is_empty)
+        }
+        "indeterminate" => {
+            elem.indeterminate || elem.attrs.get("data-indeterminate").is_some_and(|v| v == "true")
+        }
+        _ => false,
+    }
+}
+
+/// Structural/An+B matcher used by `:nth-child(...)`.
+pub(super) fn match_an_plus_b(raw: &str, one_based_idx: usize) -> bool {
+    let t = raw.trim().to_ascii_lowercase().replace(' ', "");
+    match t.as_str() {
+        "odd" | "2n+1" => one_based_idx % 2 == 1,
+        "even" | "2n" => one_based_idx.is_multiple_of(2),
+        _ => {
+            if let Ok(exact) = t.parse::<usize>() {
+                return one_based_idx == exact;
+            }
+            let Some((a_s, b_s)) = t.split_once('n') else {
+                return false;
+            };
+            let a = match a_s {
+                "" | "+" => 1_isize,
+                "-" => -1_isize,
+                _ => match a_s.parse::<isize>() {
+                    Ok(v) => v,
+                    Err(_) => return false,
+                },
+            };
+            let b = if b_s.is_empty() {
+                0_isize
+            } else if let Ok(v) = b_s.parse::<isize>() {
+                v
+            } else {
+                return false;
+            };
+            let Ok(idx) = isize::try_from(one_based_idx) else {
+                return false;
+            };
+            if a == 0 {
+                return idx == b;
+            }
+            let diff = idx - b;
+            diff % a == 0 && diff / a >= 0
+        }
+    }
+}
 
 /// Computes the highest CSS specificity across a comma-separated selector list.
 pub(super) fn max_selector_list_specificity(
@@ -80,7 +159,10 @@ fn max_compound_specificity(compound: &str, variants: &[CustomVariant]) -> Speci
                 if pseudo.eq_ignore_ascii_case("where") {
                     continue;
                 }
-                if pseudo.eq_ignore_ascii_case("is") || pseudo.eq_ignore_ascii_case("not") {
+                if pseudo.eq_ignore_ascii_case("is")
+                    || pseudo.eq_ignore_ascii_case("not")
+                    || pseudo.eq_ignore_ascii_case("has")
+                {
                     if let Some(a) = arg {
                         spec = spec.add(max_selector_list_specificity(a, variants));
                     }

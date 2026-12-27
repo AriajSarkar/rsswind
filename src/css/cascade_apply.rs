@@ -7,7 +7,9 @@ use std::sync::Arc;
 use crate::ir::{ComputedStyle, Diagnostic};
 
 use super::cascade::CascadeWinner;
-use super::media::{ContainerScope, MediaEnv, matches_container_in, matches_media};
+use super::media::{
+    ContainerScope, MediaEnv, matches_container_in, matches_media, matches_supports,
+};
 use super::palette::resolve_vars_cow;
 use super::rule_index::RuleIndex;
 use super::selector::{ElementState, Specificity, match_selector_list};
@@ -66,6 +68,7 @@ fn consider_rule<'a>(
     };
     if rule.starting_style != starting_only
         || !rule.media.iter().all(|q| matches_media(q, env))
+        || !rule.supports.iter().all(|s| matches_supports(s))
         || !rule.containers.iter().all(|c| matches_container_in(c, env, containers))
     {
         return;
@@ -174,15 +177,17 @@ pub(super) fn apply_winner_set_cow(
                 vars,
                 ctx,
                 elem.is_rtl,
+                env.prefers_dark,
                 diagnostics,
             );
             ctx = env.unit_context(16.0, style.text.font_size);
-        } else if prop == "animation" || prop == "animation-name" {
-            let val = resolve_vars_cow(&cand.decl.value, vars);
-            if val != "none" {
-                animations.push(val.into_owned());
-            }
         } else {
+            if prop == "animation" || prop == "animation-name" {
+                let val = resolve_vars_cow(&cand.decl.value, vars);
+                if val != "none" {
+                    animations.push(val.into_owned());
+                }
+            }
             border_mask |= apply_decl_tracked(
                 style,
                 &cand.decl.property,
@@ -190,6 +195,7 @@ pub(super) fn apply_winner_set_cow(
                 vars,
                 ctx,
                 elem.is_rtl,
+                env.prefers_dark,
                 diagnostics,
             );
         }
@@ -251,8 +257,16 @@ pub(super) fn apply_inline_decls_cow(
         if decl.important {
             important_props.insert(key.into_owned());
         }
-        border_mask |=
-            apply_decl_tracked(style, &decl.property, &decl.value, vars, ctx, is_rtl, diagnostics);
+        border_mask |= apply_decl_tracked(
+            style,
+            &decl.property,
+            &decl.value,
+            vars,
+            ctx,
+            is_rtl,
+            env.prefers_dark,
+            diagnostics,
+        );
         if decl.property.eq_ignore_ascii_case("font-size") {
             ctx = env.unit_context(16.0, style.text.font_size);
         }

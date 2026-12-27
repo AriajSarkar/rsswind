@@ -210,6 +210,7 @@ fn unsupported_properties_emit_explicit_diagnostics() -> Result<(), Box<dyn Erro
         .weird {
             unknown-fancy-prop: rainbow;
             filter: sepia(50%);
+            writing-mode: vertical-rl;
             color: oklch(0.7 0.15 240);
         }
     ";
@@ -217,6 +218,7 @@ fn unsupported_properties_emit_explicit_diagnostics() -> Result<(), Box<dyn Erro
     let mut e = elem("div", &["weird"]);
     e.attrs = BTreeMap::new();
     let resolved = resolve_node_style(&sheet, &e, None, &MediaEnv::default());
+    assert!((resolved.style.filters.sepia - 0.5).abs() < 1e-4);
     assert!(resolved.diagnostics.len() >= 2);
     assert!(
         resolved

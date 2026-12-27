@@ -5,7 +5,10 @@ use std::borrow::Cow;
 use parley::setting::Tag;
 use parley::{Alignment, BaseDirection, FontFeature, Layout, OverflowWrap as ParleyOverflowWrap};
 
-use crate::ir::{OverflowWrap, TextAlign, TextOverflow, TextStyle, WhiteSpace};
+use crate::ir::{
+    OverflowWrap, TextAlign, TextBoxEdge, TextBoxTrim, TextOverflow, TextStyle, TextTransform,
+    TextWrap, WhiteSpace, WordBreak,
+};
 
 /// Paragraph base direction forwarded to `parley`'s bidirectional algorithm.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -63,6 +66,14 @@ pub(crate) struct TextMeasureKey {
     white_space: WhiteSpace,
     text_overflow: TextOverflow,
     text_align: TextAlign,
+    text_transform: TextTransform,
+    text_wrap: TextWrap,
+    text_box_trim: TextBoxTrim,
+    text_box_edge: TextBoxEdge,
+    word_break: WordBreak,
+    font_stretch_bits: u32,
+    hyphens: crate::ir::HyphensMode,
+    line_clamp: Option<u16>,
     features: Vec<([u8; 4], u32)>,
     direction: TextDirection,
     dpi_scale_bits: u32,
@@ -90,6 +101,14 @@ impl TextMeasureKey {
             white_space: style.white_space,
             text_overflow: style.text_overflow,
             text_align: style.text_align,
+            text_transform: style.text_transform,
+            text_wrap: style.text_wrap,
+            text_box_trim: style.text_box_trim,
+            text_box_edge: style.text_box_edge,
+            word_break: style.word_break,
+            font_stretch_bits: style.font_stretch_pct.to_bits(),
+            hyphens: style.hyphens,
+            line_clamp: style.line_clamp,
             features: style.features.clone(),
             direction,
             dpi_scale_bits: dpi_scale.to_bits(),
@@ -113,6 +132,33 @@ pub fn compute_half_leading(
     };
     let resolved_lh = line_height.filter(|lh| lh.is_finite() && *lh > 0.0).unwrap_or(fallback_lh);
     (resolved_lh - content_height) * 0.5
+}
+
+/// Applies CSS `text-transform`, borrowing without allocating when `TextTransform::None`.
+#[must_use]
+pub fn apply_text_transform(text: &str, transform: TextTransform) -> Cow<'_, str> {
+    match transform {
+        TextTransform::None => Cow::Borrowed(text),
+        TextTransform::Uppercase => Cow::Owned(text.to_uppercase()),
+        TextTransform::Lowercase => Cow::Owned(text.to_lowercase()),
+        TextTransform::Capitalize => {
+            let (mut out, mut new_word) = (String::with_capacity(text.len()), true);
+            for ch in text.chars() {
+                if ch.is_alphanumeric() {
+                    if new_word {
+                        out.extend(ch.to_uppercase());
+                    } else {
+                        out.push(ch);
+                    }
+                    new_word = false;
+                } else {
+                    out.push(ch);
+                    new_word = true;
+                }
+            }
+            Cow::Owned(out)
+        }
+    }
 }
 
 /// Expands ASCII tab characters (`\t`) to column-aligned spaces per line for CSS `tab-size`.
@@ -186,6 +232,7 @@ pub(crate) const fn map_alignment(align: TextAlign) -> Alignment {
         TextAlign::Left => Alignment::Left,
         TextAlign::Center => Alignment::Center,
         TextAlign::Right => Alignment::Right,
+        TextAlign::Justify => Alignment::Justify,
     }
 }
 

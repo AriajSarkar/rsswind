@@ -1,10 +1,10 @@
 [workspace]
-members = [".", "crates/rsswind-testkit"]
+members = [".", "crates/rsswind-media", "crates/rsswind-testkit"]
 resolver = "3"
 
 [package]
 name = "rsswind"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -14,14 +14,14 @@ documentation = "https://docs.rs/rsswind"
 readme = "README.md"
 keywords = ["tailwind", "css", "gpu", "ui", "wgpu"]
 categories = ["gui", "rendering::graphics-api"]
-exclude = [
-    ".github",
-    ".gitignore",
-    "benches",
-    "crates/rsswind-testkit",
-    "deny.toml",
-    "examples",
-    "rustfmt.toml",
+include = [
+    "/Cargo.toml",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+    "/NOTICE",
+    "/src/**",
 ]
 
 [features]
@@ -40,6 +40,9 @@ shell = [
 # Opt-in hook for applications that embed fonts explicitly.
 # No proprietary or binary font assets are bundled in this repository.
 bundled-fonts = []
+media-svg = ["dep:rsswind-media", "rsswind-media/svg"]
+media-raster = ["dep:rsswind-media", "rsswind-media/raster"]
+media = ["media-svg", "media-raster"]
 
 [dependencies]
 color = "0.3.3"
@@ -55,6 +58,7 @@ arboard = { version = "3.7.0", features = ["wayland-data-control"], optional = t
 cursor-icon = { version = "1.2.0", optional = true }
 notify = { version = "9.0.1", optional = true }
 pollster = { version = "1.0.3", optional = true }
+rsswind-media = { path = "crates/rsswind-media", version = "0.1.0", optional = true }
 vello_gpu = { version = "0.5.0", default-features = false, features = ["wgpu", "text", "all_shader_features"], optional = true }
 wgpu = { version = "30", optional = true }
 winit = { version = "0.30.13", optional = true }

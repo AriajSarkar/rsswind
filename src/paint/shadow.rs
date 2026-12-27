@@ -49,16 +49,31 @@ pub fn rounded_rect_shadow_alpha(px: f32, py: f32, rect: Rect, radius: f32, sigm
         return 0.0;
     }
 
-    let step = (end - start) / 4.0;
+    let sample_count = ((end - start) / 1.5).ceil().clamp(4.0, 16.0);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let steps = sample_count as usize;
+    let step = (end - start) / sample_count;
     let mut y = start + step * 0.5;
     let mut value = 0.0_f32;
     let gauss_norm = step / (sigma * (2.0 * core::f32::consts::PI).sqrt()).max(1e-4);
-    for _ in 0..4 {
+    for _ in 0..steps {
         let weight = (-0.5 * (y / sigma).powi(2)).exp() * gauss_norm;
         value += rounded_box_shadow_x(cx, cy - y, sigma, r, [half_w, half_h]) * weight;
         y += step;
     }
     value.clamp(0.0, 1.0)
+}
+
+fn quadrant_radius(px: f32, py: f32, rect: Rect, radii: CornerRadii, spread: f32) -> f32 {
+    let right = px >= rect.x + rect.width * 0.5;
+    let bottom = py >= rect.y + rect.height * 0.5;
+    let base = match (right, bottom) {
+        (false, false) => radii.top_left,
+        (true, false) => radii.top_right,
+        (true, true) => radii.bottom_right,
+        (false, true) => radii.bottom_left,
+    };
+    (base + spread).max(0.0)
 }
 
 /// Renders an outer or `inset` CSS [`BoxShadow`] into straight RGBA8 `buf`.
@@ -77,14 +92,9 @@ pub fn paint_box_shadow(
     let sigma = (shadow.blur.max(0.0)) * 0.5;
     let pad = (sigma * 3.0).ceil() + 2.0;
     let clamped_outer = clamp_corner_radii(bounds.width, bounds.height, radii);
-    let avg_r = 0.25
-        * (clamped_outer.top_left
-            + clamped_outer.top_right
-            + clamped_outer.bottom_right
-            + clamped_outer.bottom_left);
 
     if shadow.inset {
-        paint_inset_shadow(buf, width, height, bounds, clamped_outer, avg_r, shadow, sigma, clip);
+        paint_inset_shadow(buf, width, height, bounds, clamped_outer, shadow, sigma, clip);
         return;
     }
 
@@ -95,7 +105,6 @@ pub fn paint_box_shadow(
         width: (bounds.width + spread * 2.0).max(0.0),
         height: (bounds.height + spread * 2.0).max(0.0),
     };
-    let s_radius = (avg_r + spread).max(0.0);
     let work = Rect {
         x: s_rect.x - pad,
         y: s_rect.y - pad,
@@ -113,6 +122,7 @@ pub fn paint_box_shadow(
         for px in x0..x1 {
             #[allow(clippy::cast_precision_loss)]
             let cx = px as f32 + 0.5;
+            let s_radius = quadrant_radius(cx, cy, s_rect, clamped_outer, spread);
             let outer_cov = rounded_rect_shadow_alpha(cx, cy, s_rect, s_radius, sigma);
             let box_cov = rounded_rect_coverage(cx, cy, bounds, clamped_outer);
             let cov = outer_cov * (1.0 - box_cov);
@@ -134,7 +144,6 @@ fn paint_inset_shadow(
     height: u32,
     bounds: Rect,
     clamped_outer: CornerRadii,
-    avg_r: f32,
     shadow: BoxShadow,
     sigma: f32,
     clip: Option<Rect>,
@@ -150,7 +159,6 @@ fn paint_inset_shadow(
         width: (bounds.width - spread * 2.0).max(0.0),
         height: (bounds.height - spread * 2.0).max(0.0),
     };
-    let hole_r = (avg_r - spread).max(0.0);
 
     for py in y0..y1 {
         #[allow(clippy::cast_precision_loss)]
@@ -162,6 +170,7 @@ fn paint_inset_shadow(
             if box_cov <= 1e-4 {
                 continue;
             }
+            let hole_r = quadrant_radius(cx, cy, hole, clamped_outer, -spread);
             let hole_alpha = rounded_rect_shadow_alpha(cx, cy, hole, hole_r, sigma);
             let cov = box_cov * (1.0 - hole_alpha);
             if cov <= 1e-4 {

@@ -16,6 +16,9 @@ pub type InputHandler = Arc<dyn Fn(&str) + Send + Sync>;
 /// Callback invoked for key events; returning `true` consumes the event and stops bubbling.
 pub type KeyHandler = Arc<dyn Fn(&KeyEvent) -> bool + Send + Sync>;
 
+/// Callback invoked when a node gains or loses focus.
+pub type FocusHandler = Arc<dyn Fn(NodeId) + Send + Sync>;
+
 /// Widget kind attached to a UI [`super::Node`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum NodeKind {
@@ -25,6 +28,9 @@ pub enum NodeKind {
     Button,
     Input,
     ScrollView,
+    Checkbox,
+    Radio,
+    Progress,
 }
 
 /// Platform-agnostic semantic accessibility role.
@@ -50,6 +56,8 @@ pub enum Role {
     Menu,
     MenuItem,
     CheckBox,
+    Radio,
+    ProgressIndicator,
 }
 
 /// Window-management action requested by a custom frameless titlebar widget.
@@ -66,6 +74,10 @@ pub enum WindowAction {
 pub enum CaretMove {
     Left,
     Right,
+    WordLeft,
+    WordRight,
+    Up,
+    Down,
     Home,
     End,
 }

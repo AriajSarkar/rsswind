@@ -13,36 +13,91 @@ pub(super) fn expand_color_util(core: &str) -> Option<String> {
     if let Some(v) = core.strip_prefix("fill-") {
         return Some(format!("fill: {};", resolve_tw_color(v)));
     }
+    if let Some(v) = core.strip_prefix("stroke-") {
+        if let Ok(w) = v.parse::<f32>() {
+            return Some(format!("stroke-width: {w}px;"));
+        }
+        if let Some(arb) = unwrap_arbitrary(v) {
+            let prop = if arb.ends_with("px") || arb.parse::<f32>().is_ok() {
+                "stroke-width"
+            } else {
+                "stroke"
+            };
+            return Some(format!("{prop}: {arb};"));
+        }
+        return Some(format!("stroke: {};", resolve_tw_color(v)));
+    }
+    if let Some(v) = core.strip_prefix("accent-") {
+        return Some(format!("accent-color: {};", resolve_tw_color(v)));
+    }
+    if let Some(v) = core.strip_prefix("caret-") {
+        return Some(format!("caret-color: {};", resolve_tw_color(v)));
+    }
     if let Some(v) = core.strip_prefix("border-") {
         return expand_border_color_util(v);
     }
     if let Some(v) = core.strip_prefix("outline-")
-        && !matches!(v, "none" | "0" | "1" | "2" | "4")
+        && !matches!(
+            v,
+            "none"
+                | "0"
+                | "1"
+                | "2"
+                | "4"
+                | "8"
+                | "solid"
+                | "dashed"
+                | "dotted"
+                | "double"
+                | "hidden"
+        )
         && !v.starts_with("offset-")
     {
         return Some(format!("outline-color: {};", resolve_tw_color(v)));
     }
+    if let Some(v) = core.strip_prefix("ring-offset-") {
+        return Some(format!("--tw-ring-offset-color: {};", resolve_tw_color(v)));
+    }
     if let Some(v) = core.strip_prefix("ring-")
-        && !matches!(v, "0" | "1" | "2" | "4")
-        && !v.starts_with("offset-")
+        && !matches!(v, "0" | "1" | "2" | "4" | "8" | "inset")
     {
         return Some(format!("--tw-ring-color: {};", resolve_tw_color(v)));
     }
     None
 }
 
-fn expand_border_color_util(v: &str) -> Option<String> {
+pub(super) fn expand_border_color_util(v: &str) -> Option<String> {
+    if let Some(rest) = v.strip_prefix("x-") {
+        if let Ok(w) = rest.parse::<u32>()
+            && matches!(w, 0 | 2 | 4 | 8)
+        {
+            return Some(format!("border-left-width: {w}px; border-right-width: {w}px;"));
+        }
+        let c = resolve_tw_color(rest);
+        return Some(format!("border-left-color: {c}; border-right-color: {c};"));
+    }
+    if let Some(rest) = v.strip_prefix("y-") {
+        if let Ok(w) = rest.parse::<u32>()
+            && matches!(w, 0 | 2 | 4 | 8)
+        {
+            return Some(format!("border-top-width: {w}px; border-bottom-width: {w}px;"));
+        }
+        let c = resolve_tw_color(rest);
+        return Some(format!("border-top-color: {c}; border-bottom-color: {c};"));
+    }
     for (prefix, prop) in [
         ("t-", "border-top"),
         ("r-", "border-right"),
         ("b-", "border-bottom"),
         ("l-", "border-left"),
+        ("s-", "border-inline-start"),
+        ("e-", "border-inline-end"),
         ("bs-", "border-block-start"),
         ("be-", "border-block-end"),
     ] {
         if let Some(rest) = v.strip_prefix(prefix) {
             if let Ok(w) = rest.parse::<u32>()
-                && matches!(w, 0 | 2 | 4 | 8)
+                && matches!(w, 0 | 1 | 2 | 4 | 8)
             {
                 return Some(format!("{prop}-width: {w}px;"));
             }
@@ -51,18 +106,25 @@ fn expand_border_color_util(v: &str) -> Option<String> {
     }
     if matches!(
         v,
-        "0" | "2"
+        "0" | "1"
+            | "2"
             | "4"
             | "8"
+            | "x"
+            | "y"
             | "t"
             | "r"
             | "b"
             | "l"
+            | "s"
+            | "e"
             | "bs"
             | "be"
             | "solid"
             | "dashed"
             | "dotted"
+            | "double"
+            | "hidden"
             | "none"
             | "collapse"
             | "separate"

@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use crate::ir::{BorderSide, Color, ComputedStyle, EdgeSizes};
+use crate::ir::{BorderSide, Color, ComputedStyle};
 
 use super::color::parse_color_with_vars;
 use super::effects_parse::split_top_level_ws;
+use super::tw_map_edge::{apply_margin_edge, apply_padding_edge, expand_four};
+pub(super) use super::tw_map_edge::{parse_length_or_pct_opt, parse_length_or_pct_opt_axis};
 use super::tw_map_misc::{parse_border_side, parse_line_style, parse_radii};
-use super::units::{UnitContext, parse_length, parse_number};
+use super::units::{UnitContext, parse_length};
 
 pub(super) const BORDER_TOP: u8 = 1;
 pub(super) const BORDER_RIGHT: u8 = 2;
@@ -22,34 +24,76 @@ pub(super) fn apply_spacing_or_inset(
     ctx: UnitContext,
     rtl: bool,
 ) -> Result<bool, &'static str> {
-    if let Some(rest) = prop.strip_prefix("padding") {
-        return apply_edge(&mut style.padding, rest, val, ctx, rtl);
-    }
-    if let Some(rest) = prop.strip_prefix("margin") {
-        return apply_edge(&mut style.margin, rest, val, ctx, rtl);
+    match prop {
+        "padding"
+        | "padding-top"
+        | "padding-right"
+        | "padding-bottom"
+        | "padding-left"
+        | "padding-inline"
+        | "padding-block"
+        | "padding-inline-start"
+        | "padding-inline-end"
+        | "padding-block-start"
+        | "padding-block-end" => {
+            return apply_padding_edge(&mut style.padding, &prop[7..], val, ctx, rtl);
+        }
+        "margin"
+        | "margin-top"
+        | "margin-right"
+        | "margin-bottom"
+        | "margin-left"
+        | "margin-inline"
+        | "margin-block"
+        | "margin-inline-start"
+        | "margin-inline-end"
+        | "margin-block-start"
+        | "margin-block-end" => {
+            return apply_margin_edge(
+                &mut style.margin,
+                &mut style.margin_auto,
+                &prop[6..],
+                val,
+                ctx,
+                rtl,
+            );
+        }
+        _ => {}
     }
     let set_inset = |style: &mut ComputedStyle, idx: usize, v: (Option<f32>, Option<f32>)| {
         style.inset[idx] = v.0;
         style.inset_pct[idx] = v.1;
     };
     match prop {
-        "top" | "inset-block-start" => set_inset(style, 0, parse_length_or_pct_opt(val, ctx)?),
-        "right" => set_inset(style, 1, parse_length_or_pct_opt(val, ctx)?),
-        "bottom" | "inset-block-end" => set_inset(style, 2, parse_length_or_pct_opt(val, ctx)?),
-        "left" => set_inset(style, 3, parse_length_or_pct_opt(val, ctx)?),
+        "top" | "inset-block-start" => {
+            set_inset(style, 0, parse_length_or_pct_opt_axis(val, ctx, true)?);
+        }
+        "right" => set_inset(style, 1, parse_length_or_pct_opt_axis(val, ctx, false)?),
+        "bottom" | "inset-block-end" => {
+            set_inset(style, 2, parse_length_or_pct_opt_axis(val, ctx, true)?);
+        }
+        "left" => set_inset(style, 3, parse_length_or_pct_opt_axis(val, ctx, false)?),
         "inset-inline-start" => {
-            set_inset(style, usize::from(!rtl) * 2 + 1, parse_length_or_pct_opt(val, ctx)?);
+            set_inset(
+                style,
+                usize::from(!rtl) * 2 + 1,
+                parse_length_or_pct_opt_axis(val, ctx, false)?,
+            );
         }
         "inset-inline-end" => {
-            set_inset(style, usize::from(rtl) * 2 + 1, parse_length_or_pct_opt(val, ctx)?);
+            set_inset(
+                style,
+                usize::from(rtl) * 2 + 1,
+                parse_length_or_pct_opt_axis(val, ctx, false)?,
+            );
         }
         "inset-inline" => {
-            let v = parse_length_or_pct_opt(val, ctx)?;
+            let v = parse_length_or_pct_opt_axis(val, ctx, false)?;
             set_inset(style, 1, v);
             set_inset(style, 3, v);
         }
         "inset-block" => {
-            let v = parse_length_or_pct_opt(val, ctx)?;
+            let v = parse_length_or_pct_opt_axis(val, ctx, true)?;
             set_inset(style, 0, v);
             set_inset(style, 2, v);
         }
@@ -86,27 +130,52 @@ pub(super) fn apply_border_or_outline(
             });
         }
         "border-color" => {
-            let c = parse_color_with_vars(val, cur, vars).ok_or("invalid border-color")?;
-            for side in all_sides_mut(style) {
+            let toks = split_top_level_ws(val);
+            let parsed: Result<Vec<Color>, &'static str> = toks
+                .iter()
+                .map(|t| parse_color_with_vars(t, cur, vars).ok_or("invalid border-color"))
+                .collect();
+            let cs = expand_four(&parsed?)?;
+            for (side, c) in all_sides_mut(style).into_iter().zip(cs) {
                 side.color = c;
             }
             return Ok(BORDER_ALL);
         }
         "border-width" => {
-            let w = parse_length(val, ctx).ok_or("invalid border-width")?;
-            for side in all_sides_mut(style) {
+            let toks = split_top_level_ws(val);
+            let parsed: Result<Vec<f32>, &'static str> = toks
+                .iter()
+                .map(|t| parse_length(t, ctx).ok_or("invalid border-width"))
+                .collect();
+            let ws = expand_four(&parsed?)?;
+            for (side, w) in all_sides_mut(style).into_iter().zip(ws) {
                 side.width = w;
             }
             return Ok(0);
         }
         "border-style" => {
-            let st = parse_line_style(val).ok_or("invalid border-style")?;
-            for side in all_sides_mut(style) {
+            let toks = split_top_level_ws(val);
+            let parsed: Result<Vec<_>, &'static str> =
+                toks.iter().map(|t| parse_line_style(t).ok_or("invalid border-style")).collect();
+            let sts = expand_four(&parsed?)?;
+            for (side, st) in all_sides_mut(style).into_iter().zip(sts) {
                 side.style = st;
             }
             return Ok(0);
         }
         "border-radius" => style.radii = parse_radii(val, ctx).ok_or("invalid border-radius")?,
+        "border-top-left-radius" => {
+            style.radii.top_left = parse_length(val, ctx).ok_or("invalid border-radius")?;
+        }
+        "border-top-right-radius" => {
+            style.radii.top_right = parse_length(val, ctx).ok_or("invalid border-radius")?;
+        }
+        "border-bottom-right-radius" => {
+            style.radii.bottom_right = parse_length(val, ctx).ok_or("invalid border-radius")?;
+        }
+        "border-bottom-left-radius" => {
+            style.radii.bottom_left = parse_length(val, ctx).ok_or("invalid border-radius")?;
+        }
         "outline" => {
             let (s, has_col) = parse_border_side(val, cur, vars, ctx)?;
             style.outline.width = s.width;
@@ -199,65 +268,4 @@ fn assign_border_side(dst: &mut BorderSide, src: BorderSide, has_col: bool) {
     if has_col {
         dst.color = src.color;
     }
-}
-
-/// Parses a length or bare percentage into `(px, pct_fraction)`.
-pub(super) fn parse_length_or_pct_opt(
-    val: &str,
-    ctx: UnitContext,
-) -> Result<(Option<f32>, Option<f32>), &'static str> {
-    if val == "auto" || val == "none" {
-        return Ok((None, None));
-    }
-    if let Some(pct) = val.strip_suffix('%') {
-        return parse_number(pct).map(|n| (None, Some(n / 100.0))).ok_or("invalid percentage");
-    }
-    parse_length(val, ctx).map(|px| (Some(px), None)).ok_or("invalid length")
-}
-
-fn apply_edge(
-    edge: &mut EdgeSizes,
-    suffix: &str,
-    val: &str,
-    ctx: UnitContext,
-    rtl: bool,
-) -> Result<bool, &'static str> {
-    let parse = |s: &str| parse_length(s, ctx).ok_or("invalid length");
-    match suffix {
-        "" => match split_top_level_ws(val).as_slice() {
-            [a] => *edge = EdgeSizes::all(parse(a)?),
-            [y, x] => *edge = EdgeSizes::xy(parse(x)?, parse(y)?),
-            [t, x, b] => {
-                edge.top = parse(t)?;
-                edge.right = parse(x)?;
-                edge.left = parse(x)?;
-                edge.bottom = parse(b)?;
-            }
-            [t, r, b, l] => {
-                edge.top = parse(t)?;
-                edge.right = parse(r)?;
-                edge.bottom = parse(b)?;
-                edge.left = parse(l)?;
-            }
-            _ => return Err("invalid edge shorthand"),
-        },
-        "-top" | "-block-start" => edge.top = parse(val)?,
-        "-bottom" | "-block-end" => edge.bottom = parse(val)?,
-        "-inline-start" if rtl => edge.right = parse(val)?,
-        "-left" | "-inline-start" => edge.left = parse(val)?,
-        "-inline-end" if rtl => edge.left = parse(val)?,
-        "-right" | "-inline-end" => edge.right = parse(val)?,
-        "-inline" => {
-            let v = parse(val)?;
-            edge.left = v;
-            edge.right = v;
-        }
-        "-block" => {
-            let v = parse(val)?;
-            edge.top = v;
-            edge.bottom = v;
-        }
-        _ => return Ok(false),
-    }
-    Ok(true)
 }

@@ -1,0 +1,35 @@
+[package]
+name = "rsswind-media"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+description = "Optional SVG and raster image decoding for rsswind"
+repository = "https://github.com/AriajSarkar/rsswind"
+documentation = "https://docs.rs/rsswind-media"
+keywords = ["svg", "image", "rsswind", "resvg"]
+categories = ["multimedia::images"]
+include = [
+    "/Cargo.toml",
+    "/src/**",
+]
+
+[features]
+default = []
+svg = ["dep:resvg"]
+raster = ["dep:image"]
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"], optional = true }
+resvg = { version = "0.45.1", default-features = false, optional = true }
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

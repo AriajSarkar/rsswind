@@ -94,6 +94,7 @@ impl LayoutTree {
         self.taffy
             .set_style(taffy_id, taffy_style)
             .map_err(|err| map_taffy_error(&err))?;
+        crate::layout::tree_edges::sync_parent_child_order(&mut self.taffy, &self.entries, id)?;
         propagate_zoom(&mut self.taffy, &mut self.entries, id, parent_zoom);
         mark_ancestors_dirty(&mut self.entries, id);
         Ok(())
@@ -125,6 +126,41 @@ impl LayoutTree {
         Ok(())
     }
 
+    /// Moves a UTF-8 byte cursor one visual grapheme cluster or word using `parley`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn move_cursor_visual(
+        &mut self,
+        text: &str,
+        style: &crate::ir::TextStyle,
+        max_width: Option<f32>,
+        byte_index: usize,
+        forward: bool,
+        by_word: bool,
+    ) -> usize {
+        self.text_measurer.move_cursor_visual(
+            text,
+            style,
+            max_width,
+            crate::layout::TextDirection::Auto,
+            byte_index,
+            forward,
+            by_word,
+        )
+    }
+
+    /// Maps a local logical point `(x, y)` inside `max_width` text to the nearest UTF-8 byte
+    /// offset for click-to-place caret and drag selection.
+    pub fn pixel_to_byte_offset(
+        &mut self,
+        text: &str,
+        style: &crate::ir::TextStyle,
+        max_width: Option<f32>,
+        x: f32,
+        y: f32,
+    ) -> usize {
+        self.text_measurer.pixel_to_byte_offset(text, style, max_width, x, y)
+    }
+
     /// Computes logical input caret and selection rectangles using the underlying [`crate::layout::text::TextMeasurer`].
     pub fn measure_input_caret_and_selection(
         &mut self,
@@ -143,13 +179,27 @@ impl LayoutTree {
         )
     }
 
-    /// Replaces a leaf node's RGBA8 image reference.
+    /// Replaces a leaf node's RGBA8 image reference and dirties layout only when changed.
     ///
     /// # Errors
     ///
     /// Returns [`crate::RsswindError::Layout`] if `id` is unknown.
     pub fn set_image(&mut self, id: NodeId, image: Option<Arc<RgbaImage>>) -> Result<()> {
-        self.entry_mut(id)?.image = image;
+        let changed = {
+            let entry = self.entry_mut(id)?;
+            let differs = match (&entry.image, &image) {
+                (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+                (None, None) => false,
+                _ => true,
+            };
+            if differs {
+                entry.image = image;
+            }
+            differs
+        };
+        if changed {
+            self.mark_dirty(id)?;
+        }
         Ok(())
     }
 }

@@ -161,7 +161,7 @@ pub(super) fn push_a11y_for(
 ) {
     if let Some(ad) = adapter {
         let tree = super::a11y::build_a11y_tree(app.root(), app.resolved(), app.focused());
-        ad.update_if_active(|| super::a11y::to_accesskit_update(&tree));
+        ad.update_if_active(|| super::a11y_accesskit::to_accesskit_update(&tree));
     }
 }
 
@@ -177,9 +177,9 @@ pub(super) fn handle_ime_event(
             false
         }
         winit::event::Ime::Preedit(text, cursor) => {
-            let _ = app.set_preedit(text.clone(), cursor);
+            let changed = app.set_preedit(text.clone(), cursor);
             state.handle_ime_preedit(text, cursor);
-            false
+            changed
         }
         winit::event::Ime::Commit(text) => {
             let res = app.insert_text(&text);
@@ -187,9 +187,9 @@ pub(super) fn handle_ime_event(
             res.needs_redraw
         }
         winit::event::Ime::Disabled => {
-            let _ = app.set_preedit(String::new(), None);
+            let changed = app.set_preedit(String::new(), None);
             state.set_ime_enabled(false);
-            false
+            changed
         }
     }
 }
@@ -203,6 +203,74 @@ pub fn sync_media_viewport(app: &mut crate::ui::AppState, state: &super::window:
         env.viewport_height = lh;
         app.set_media_env(env);
     }
+}
+
+/// Syncs `app`'s focused input caret rect onto `window` for OS IME candidate placement.
+pub(super) fn sync_ime_cursor_area(
+    window: &Window,
+    state: &mut super::window::WindowState,
+    app: &crate::ui::AppState,
+) {
+    if state.set_ime_cursor_area(app.focused_input_caret_rect())
+        && let Some(area) = state.ime_cursor_area
+    {
+        window.set_ime_cursor_area(
+            winit::dpi::LogicalPosition::new(f64::from(area.x), f64::from(area.y)),
+            winit::dpi::LogicalSize::new(
+                f64::from(area.width.max(1.0)),
+                f64::from(area.height.max(1.0)),
+            ),
+        );
+    }
+}
+
+/// Clears stuck modifiers and transient pointer states (`active`, `hovered`) on focus loss.
+pub(super) fn handle_focus_lost(
+    app: &mut crate::ui::AppState,
+    state: &mut super::window::WindowState,
+    modifiers: &mut ModifiersState,
+) {
+    *modifiers = ModifiersState::empty();
+    if app.clear_transient_pointer_state().needs_redraw {
+        state.request_redraw();
+    }
+}
+
+/// Handles `Resized` and `ScaleFactorChanged` updates on `app`, `state`, and `presenter`.
+pub(super) fn handle_viewport_change<P: super::window::FramePresenter>(
+    app: &mut crate::ui::AppState,
+    state: &mut super::window::WindowState,
+    presenter: &mut P,
+    last_error: &mut Option<crate::error::RsswindError>,
+) {
+    sync_media_viewport(app, state);
+    let [w, h] = state.physical_size;
+    *last_error = presenter.resize(w, h, state.scale_factor).err();
+    app.mark_dirty();
+}
+
+/// Builds the display list, syncs the OS IME candidate rect, and presents one frame.
+pub(super) fn render_and_present_frame<P: super::window::FramePresenter>(
+    app: &mut crate::ui::AppState,
+    state: &mut super::window::WindowState,
+    window: Option<&Window>,
+    presenter: &mut P,
+) -> Option<crate::error::RsswindError> {
+    let [w, h] = state.physical_size;
+    #[allow(clippy::cast_possible_truncation)]
+    let dpi_scale = state.scale_factor as f32;
+    let _ = app.take_dirty();
+    let res = app.ensure_display_list(w, h, dpi_scale, crate::ir::Color::TRANSPARENT);
+    let err = if let Err(err) = res {
+        Some(err)
+    } else {
+        if let Some(win) = window {
+            sync_ime_cursor_area(win, state, app);
+        }
+        presenter.present(app, w, h, state.scale_factor).err()
+    };
+    state.clear_dirty();
+    err
 }
 
 /// Advances animations and sets `winit` `ControlFlow` (`WaitUntil` while active, `Wait` when idle).

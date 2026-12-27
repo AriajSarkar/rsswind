@@ -1,13 +1,20 @@
 //! Layout engine (`taffy 0.17` + `parley 0.14`) with text shaping, scrolling, and stacking.
 
+mod intrinsic_limits;
+mod last_baseline;
 pub mod scroll;
 mod scroll_math;
 mod scrollbar;
 pub mod stacking;
 mod style_convert;
+mod style_grid;
+mod subgrid;
 pub mod text;
+mod text_builder;
+mod text_clamp;
 mod text_layout;
 mod text_metrics;
+mod text_wrap;
 pub mod tree;
 mod tree_edges;
 mod tree_ops;
@@ -15,12 +22,34 @@ mod tree_reconcile;
 mod tree_types;
 
 #[cfg(test)]
+#[path = "test/core.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "test/features.rs"]
 mod tests_features;
 #[cfg(test)]
+#[path = "test/fixes.rs"]
 mod tests_fixes;
 #[cfg(test)]
+#[path = "test/phase2.rs"]
+mod tests_phase2;
+#[cfg(test)]
+#[path = "test/phase2_text.rs"]
+mod tests_phase2_text;
+#[cfg(test)]
+#[path = "test/phase5.rs"]
+mod tests_phase5;
+#[cfg(test)]
+#[path = "test/phase6.rs"]
+mod tests_phase6;
+#[cfg(test)]
+#[path = "test/phase7.rs"]
+mod tests_phase7;
+#[cfg(test)]
+#[path = "test/phase8.rs"]
+mod tests_phase8;
+#[cfg(test)]
+#[path = "test/round3.rs"]
 mod tests_round3;
 
 use taffy::compute_leaf_layout;
@@ -38,9 +67,11 @@ pub use self::style_convert::{
 };
 pub use self::text::{
     MAX_TEXT_MEASURE_ENTRIES, PAINT_WRAP_EPSILON, TextDirection, TextMeasurer, TextMetrics,
-    compute_half_leading, expand_tabs, measure_input_caret_and_selection, resolve_text_layout,
-    sanitize_dpi_scale,
+    apply_hyphens, apply_text_transform, compute_half_leading, expand_tabs, format_list_marker,
+    measure_input_caret_and_selection, pixel_to_byte_offset, resolve_text_layout,
+    resolve_text_layout_with_indent, sanitize_dpi_scale,
 };
+pub use self::text_wrap::{compute_text_box_trim, move_cursor_visual};
 pub use self::tree::{ContainerQuerySize, LayoutSnapshot, LayoutTree, RelayoutStats};
 use crate::error::{Result, RsswindError};
 use crate::ir::TextStyle;

@@ -7,15 +7,11 @@ use vello_cpu::peniko::ImageAlphaType;
 use vello_cpu::{Pixmap, RenderContext, Resources};
 
 use crate::error::{Result, RsswindError};
-use crate::ir::{
-    Color, CornerRadii, DropShadow, MaskSpec, Rect, ResolvedNode, StackingItem, Transform2D,
-};
+use crate::ir::{Color, Rect, ResolvedNode, StackingItem};
 use crate::layout::text::{register_font_bytes, sanitize_dpi_scale};
 
-use super::effects::{apply_mask_to_layer, gaussian_blur_rgba};
-use super::scene_draw::{draw_command, scale_radii, scale_rect, scale_transform};
-use super::shadow::paint_drop_shadow;
-use super::transform::{clip_layer_rounded_in_place, composite_layer_transformed};
+use super::scene_draw::draw_command;
+use super::scene_layer::{LayerState, pop_layer_state, push_layer_state};
 use super::{RenderedFrame, checked_axis};
 
 pub use super::display_list::{DisplayList, DrawCommand, build_display_list};
@@ -76,18 +72,6 @@ pub fn checked_frame_bytes(width: u32, height: u32) -> Result<usize> {
     })
 }
 
-struct LayerState {
-    buf: Vec<u8>,
-    opacity: f32,
-    blur_radius: f32,
-    mask: MaskSpec,
-    mask_rect: Rect,
-    drop_shadows: Vec<DropShadow>,
-    clip_rect: Option<Rect>,
-    clip_radii: Option<(Rect, CornerRadii)>,
-    transform: Transform2D,
-}
-
 struct RasterState {
     width: u32,
     height: u32,
@@ -105,11 +89,24 @@ impl RasterState {
             return Ok(());
         }
         if matches!(cmd, DrawCommand::EndLayer) {
-            self.pop_layer();
+            pop_layer_state(
+                &mut self.stack,
+                &mut self.root_buf,
+                self.width,
+                self.height,
+                self.frame_bytes,
+            );
             return Ok(());
         }
         if matches!(cmd, DrawCommand::BeginLayer { .. }) {
-            return self.push_layer(cmd);
+            return push_layer_state(
+                &mut self.stack,
+                self.width,
+                self.height,
+                self.frame_bytes,
+                self.dpi_scale,
+                cmd,
+            );
         }
         let (w, h, scale) = (self.width, self.height, self.dpi_scale);
         #[allow(clippy::cast_precision_loss)]
@@ -125,89 +122,6 @@ impl RasterState {
         let target = self.stack.last_mut().map_or(&mut self.root_buf, |l| &mut l.buf);
         draw_command(target, w, h, cmd, &mut self.font_ctx, &mut self.layout_ctx, scale);
         Ok(())
-    }
-
-    fn push_layer(&mut self, cmd: &DrawCommand) -> Result<()> {
-        let DrawCommand::BeginLayer {
-            opacity,
-            blur_radius,
-            mask,
-            mask_rect,
-            drop_shadows,
-            clip_rect,
-            clip_radii,
-            transform,
-        } = cmd
-        else {
-            return Ok(());
-        };
-        let next_depth = self.stack.len().saturating_add(1);
-        let total_layers = next_depth.saturating_add(1);
-        let total_bytes = total_layers.checked_mul(self.frame_bytes);
-        if next_depth > MAX_LAYER_DEPTH || total_bytes.is_none_or(|b| b > MAX_LAYER_BUDGET_BYTES) {
-            return Err(RsswindError::InvalidCanvasSize {
-                width: self.width,
-                height: self.height,
-            });
-        }
-        let mut buf = Vec::new();
-        buf.try_reserve_exact(self.frame_bytes)
-            .map_err(|_| RsswindError::InvalidCanvasSize {
-                width: self.width,
-                height: self.height,
-            })?;
-        buf.resize(self.frame_bytes, 0_u8);
-        let scale = self.dpi_scale;
-        let scaled_shadows: Vec<DropShadow> = drop_shadows
-            .iter()
-            .map(|ds| DropShadow {
-                offset_x: ds.offset_x * scale,
-                offset_y: ds.offset_y * scale,
-                blur: ds.blur * scale,
-                color: ds.color,
-            })
-            .collect();
-        self.stack.push(LayerState {
-            buf,
-            opacity: *opacity,
-            blur_radius: *blur_radius * scale,
-            mask: mask.clone(),
-            mask_rect: scale_rect(*mask_rect, scale),
-            drop_shadows: scaled_shadows,
-            clip_rect: clip_rect.map(|c| scale_rect(c, scale)),
-            clip_radii: clip_radii.map(|(r, rad)| (scale_rect(r, scale), scale_radii(rad, scale))),
-            transform: scale_transform(*transform, scale),
-        });
-        Ok(())
-    }
-
-    fn pop_layer(&mut self) {
-        let Some(mut layer) = self.stack.pop() else {
-            return;
-        };
-        let (w, h) = (self.width, self.height);
-        if layer.blur_radius > 0.05 {
-            layer.buf = gaussian_blur_rgba(&layer.buf, w, h, layer.blur_radius * 0.5);
-        }
-        apply_mask_to_layer(&mut layer.buf, w, h, &layer.mask, layer.mask_rect);
-        if let Some((cr, rad)) = layer.clip_radii {
-            clip_layer_rounded_in_place(&mut layer.buf, w, h, cr, rad);
-        }
-        let dst = self.stack.last_mut().map_or(&mut self.root_buf, |l| &mut l.buf);
-        for ds in &layer.drop_shadows {
-            paint_drop_shadow(dst, w, h, 0, 0, &layer.buf, w, h, *ds);
-        }
-        composite_layer_transformed(
-            dst,
-            &layer.buf,
-            w,
-            h,
-            layer.opacity,
-            layer.clip_rect,
-            None,
-            layer.transform,
-            layer.mask_rect,
-        );
     }
 }
 

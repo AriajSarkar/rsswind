@@ -1,6 +1,6 @@
 //! CSS easing functions (`cubic-bezier()`, `steps()`, and standard keywords).
 
-/// Step jump timing for CSS `steps(n, start|end)`.
+/// Step jump timing for CSS `steps(n, start|end|jump-start|jump-end|jump-none|jump-both)`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum StepPosition {
     /// Jump immediately when the interval starts (`jump-start` / `start`).
@@ -8,6 +8,10 @@ pub enum StepPosition {
     /// Hold until the end of each step (`jump-end` / `end`).
     #[default]
     End,
+    /// No jump at either endpoint (`jump-none`; requires `count >= 2`).
+    JumpNone,
+    /// Jump at both start and end (`jump-both`).
+    JumpBoth,
 }
 
 /// Supported CSS transition and animation timing functions.
@@ -135,6 +139,13 @@ fn parse_steps(args: &str) -> Option<EasingFunction> {
         Some(raw) if raw.eq_ignore_ascii_case("end") || raw.eq_ignore_ascii_case("jump-end") => {
             StepPosition::End
         }
+        Some(raw) if raw.eq_ignore_ascii_case("jump-none") => {
+            if count < 2 {
+                return None;
+            }
+            StepPosition::JumpNone
+        }
+        Some(raw) if raw.eq_ignore_ascii_case("jump-both") => StepPosition::JumpBoth,
         Some(_) => return None,
     };
     if parts.next().is_some() {
@@ -217,6 +228,14 @@ fn sample_steps(count: u32, position: StepPosition, t: f32) -> f32 {
     let stepped = match position {
         StepPosition::Start => scaled.ceil() / steps,
         StepPosition::End => scaled.floor() / steps,
+        StepPosition::JumpNone => {
+            if count <= 1 {
+                0.0
+            } else {
+                scaled.floor() / f64::from(count - 1)
+            }
+        }
+        StepPosition::JumpBoth => (scaled.floor() + 1.0) / f64::from(count + 1),
     };
     #[expect(clippy::cast_possible_truncation, reason = "stepped progress is clamped to 0.0..=1.0")]
     let value = stepped.clamp(0.0, 1.0) as f32;

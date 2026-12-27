@@ -1,19 +1,33 @@
 //! 2D affine transform compositing (`translate`, `scale`, `rotate`) around an element origin.
 
-use crate::ir::{CornerRadii, Rect, Transform2D};
+use crate::ir::{BlendMode, CornerRadii, Rect, Transform2D};
 
+use super::blend::blend_pixel_mode;
 use super::border::{intersect_pixel_bounds, rounded_rect_coverage};
-use super::color_math::{blend_pixel_linear, srgb_u8_to_linear};
+use super::color_math::srgb_u8_to_linear;
 use super::effects::composite_layer_over;
+use super::transform_3d::{
+    has_3d_transform, invert_3x3, project_point_3x3, resolve_homography_3x3,
+};
 
 /// Resolves an element's 2D affine transform matrix `[a, b, c, d, tx, ty]` in pixel coordinates
-/// around the center of `origin_rect` (CSS default `transform-origin: 50% 50%`).
+/// around `(origin_x, origin_y)` of `origin_rect` (default `0.5, 0.5`).
 ///
 /// Maps local point `(x, y)` to destination point `(a*x + c*y + tx, b*x + d*y + ty)`.
 #[must_use]
 pub fn resolve_transform_matrix(transform: Transform2D, origin_rect: Rect) -> [f32; 6] {
-    let cx = origin_rect.x + origin_rect.width * 0.5;
-    let cy = origin_rect.y + origin_rect.height * 0.5;
+    let ox = if transform.origin_x.is_finite() {
+        transform.origin_x
+    } else {
+        0.5
+    };
+    let oy = if transform.origin_y.is_finite() {
+        transform.origin_y
+    } else {
+        0.5
+    };
+    let cx = origin_rect.x + origin_rect.width * ox;
+    let cy = origin_rect.y + origin_rect.height * oy;
     let tx = transform.translate_x + transform.translate_x_pct * origin_rect.width;
     let ty = transform.translate_y + transform.translate_y_pct * origin_rect.height;
     let sx = if transform.scale_x.is_finite() {
@@ -31,11 +45,26 @@ pub fn resolve_transform_matrix(transform: Transform2D, origin_rect: Rect) -> [f
     } else {
         0.0
     };
+    let horiz_skew = if transform.skew_x_deg.is_finite() {
+        transform.skew_x_deg.clamp(-85.0, 85.0).to_radians().tan()
+    } else {
+        0.0
+    };
+    let vert_skew = if transform.skew_y_deg.is_finite() {
+        transform.skew_y_deg.clamp(-85.0, 85.0).to_radians().tan()
+    } else {
+        0.0
+    };
     let (sin_r, cos_r) = rad.sin_cos();
-    let m00 = cos_r * sx;
-    let m10 = sin_r * sx;
-    let m01 = -sin_r * sy;
-    let m11 = cos_r * sy;
+    // Apply Scale, then Skew, then Rotate around (cx, cy).
+    let s00 = sx;
+    let s01 = horiz_skew * sy;
+    let s10 = vert_skew * sx;
+    let s11 = sy;
+    let m00 = cos_r * s00 - sin_r * s10;
+    let m10 = sin_r * s00 + cos_r * s10;
+    let m01 = cos_r * s01 - sin_r * s11;
+    let m11 = sin_r * s01 + cos_r * s11;
     let off_x = cx + tx - (m00 * cx + m01 * cy);
     let off_y = cy + ty - (m10 * cx + m11 * cy);
     [m00, m10, m01, m11, off_x, off_y]
@@ -96,7 +125,7 @@ pub fn clip_layer_rounded_in_place(
 }
 
 /// Composites an offscreen straight RGBA8 layer over `dst` applying `transform` around
-/// `origin_rect`'s center with bilinear premultiplied-alpha filtering.
+/// `origin_rect`'s `origin_x/y` with bilinear premultiplied-alpha filtering (`BlendMode::Normal`).
 #[allow(clippy::too_many_arguments)]
 pub fn composite_layer_transformed(
     dst: &mut [u8],
@@ -109,7 +138,35 @@ pub fn composite_layer_transformed(
     transform: Transform2D,
     origin_rect: Rect,
 ) {
-    if transform.is_identity() {
+    composite_layer_transformed_blended(
+        dst,
+        src,
+        width,
+        height,
+        opacity,
+        clip_rect,
+        clip_radii,
+        transform,
+        origin_rect,
+        BlendMode::Normal,
+    );
+}
+
+/// Composites an offscreen straight RGBA8 layer over `dst` applying `transform` and `blend_mode`.
+#[allow(clippy::too_many_arguments)]
+pub fn composite_layer_transformed_blended(
+    dst: &mut [u8],
+    src: &[u8],
+    width: u32,
+    height: u32,
+    opacity: f32,
+    clip_rect: Option<Rect>,
+    clip_radii: Option<(Rect, CornerRadii)>,
+    transform: Transform2D,
+    origin_rect: Rect,
+    blend_mode: BlendMode,
+) {
+    if transform.is_identity() && blend_mode == BlendMode::Normal {
         composite_layer_over(dst, src, width, height, opacity, clip_rect, clip_radii);
         return;
     }
@@ -117,16 +174,24 @@ pub fn composite_layer_transformed(
     if op <= 0.0 || width == 0 || height == 0 {
         return;
     }
-    let [a, b, c, d, tx, ty] = resolve_transform_matrix(transform, origin_rect);
-    let det = a * d - b * c;
-    if !det.is_finite() || det.abs() <= 1e-6 {
-        return;
-    }
-    let inv_det = 1.0 / det;
-    let ia = d * inv_det;
-    let ib = -b * inv_det;
-    let ic = -c * inv_det;
-    let id = a * inv_det;
+    let inv_h = if has_3d_transform(transform) {
+        let Some(inv) = invert_3x3(resolve_homography_3x3(transform, origin_rect)) else {
+            return;
+        };
+        inv
+    } else {
+        let [a, b, c, d, tx, ty] = resolve_transform_matrix(transform, origin_rect);
+        let det = a * d - b * c;
+        if !det.is_finite() || det.abs() <= 1e-6 {
+            return;
+        }
+        let inv_det = 1.0 / det;
+        let ia = d * inv_det;
+        let ib = -b * inv_det;
+        let ic = -c * inv_det;
+        let id = a * inv_det;
+        [ia, ic, -(ia * tx + ic * ty), ib, id, -(ib * tx + id * ty), 0.0, 0.0, 1.0]
+    };
 
     let (x0, y0, x1, y1) = match clip_rect {
         Some(clip) => {
@@ -152,16 +217,15 @@ pub fn composite_layer_transformed(
             if clip_cov <= 1e-4 {
                 continue;
             }
-            let rx = dx - tx;
-            let ry = dy - ty;
-            let sx = ia * rx + ic * ry;
-            let sy = ib * rx + id * ry;
+            let Some([sx, sy]) = project_point_3x3(inv_h, dx, dy) else {
+                continue;
+            };
             let Some(sample) = sample_rgba_bilinear(src, width, height, sx, sy) else {
                 continue;
             };
             let idx = ((py * width + px) * 4) as usize;
             if let Some(dp) = dst.get_mut(idx..idx + 4) {
-                blend_pixel_linear(dp, sample, op * clip_cov);
+                blend_pixel_mode(dp, sample, op * clip_cov, blend_mode);
             }
         }
     }

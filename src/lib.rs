@@ -34,7 +34,9 @@ pub use ir::{
 
 /// Convenience imports for authoring Tailwind-first `rsswind` UIs and `styles.rs` theme sheets.
 pub mod prelude {
-    pub use crate::css::{MediaEnv, Stylesheet, ThemeSheet, parse_stylesheet};
+    pub use crate::css::{
+        MediaEnv, Stylesheet, ThemeSheet, parse_stylesheet, parse_stylesheet_file,
+    };
     pub use crate::error::{Result, RsswindError};
     pub use crate::tw::{button, button_box, div, input, p, scroll_view, span, text};
     pub use crate::ui;

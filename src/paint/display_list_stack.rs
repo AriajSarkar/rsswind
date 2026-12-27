@@ -2,13 +2,51 @@
 
 use std::collections::HashMap;
 
-use crate::ir::{DisplayMode, NodeId, PositionMode, Rect, ResolvedNode, StackingItem};
+use crate::ir::{DisplayMode, NodeId, PositionMode, Rect, ResolvedNode, StackingItem, Visibility};
 use crate::layout::creates_stacking_context;
 
 use super::display_list::DrawCommand;
-use super::display_list_geom::{
-    emit_node_body, emit_node_overlay, has_overlay_scrollbar, node_needs_layer, push_begin_layer,
+use super::display_list_geom::emit_node_body;
+use super::display_list_layer::{
+    ScrollbarUiState, emit_node_overlay, has_horizontal_scrollbar, has_overlay_scrollbar,
+    node_needs_layer, push_begin_layer,
 };
+use super::scrollbar::{ScrollbarAxis, ScrollbarInteractionState};
+
+pub(super) enum ScrollbarStates<'a> {
+    Legacy(&'a [NodeId]),
+    PerAxis {
+        hovered: Option<(NodeId, ScrollbarAxis)>,
+        active: Option<(NodeId, ScrollbarAxis)>,
+    },
+}
+
+impl ScrollbarStates<'_> {
+    fn for_node(&self, id: NodeId) -> ScrollbarUiState {
+        match *self {
+            Self::Legacy(ids) => {
+                let state = ScrollbarInteractionState::from_flags(ids.contains(&id), false);
+                ScrollbarUiState {
+                    vertical: state,
+                    horizontal: state,
+                }
+            }
+            Self::PerAxis {
+                hovered,
+                active,
+            } => ScrollbarUiState {
+                vertical: ScrollbarInteractionState::from_flags(
+                    hovered == Some((id, ScrollbarAxis::Vertical)),
+                    active == Some((id, ScrollbarAxis::Vertical)),
+                ),
+                horizontal: ScrollbarInteractionState::from_flags(
+                    hovered == Some((id, ScrollbarAxis::Horizontal)),
+                    active == Some((id, ScrollbarAxis::Horizontal)),
+                ),
+            },
+        }
+    }
+}
 
 #[derive(Default)]
 struct ContextBuckets<'a> {
@@ -23,9 +61,9 @@ pub(super) fn emit_context_subtree<'a>(
     root: &'a ResolvedNode,
     by_id: &HashMap<NodeId, &'a ResolvedNode>,
     order_map: &HashMap<NodeId, &StackingItem>,
-    hovered_scrollbars: &[NodeId],
+    scrollbar_states: &ScrollbarStates<'_>,
 ) {
-    if root.style.display == DisplayMode::None {
+    if root.style.display == DisplayMode::None || root.style.sr_only {
         return;
     }
     let Some(&item) = order_map.get(&root.id) else {
@@ -33,12 +71,16 @@ pub(super) fn emit_context_subtree<'a>(
     };
     let clip = item.clip_rect.or(root.clip_rect);
     let bounds = item.bounds;
-    let needs_layer = node_needs_layer(root);
+    let is_contents = root.style.display == DisplayMode::Contents;
+    let needs_layer = !is_contents && node_needs_layer(root);
     if needs_layer {
         push_begin_layer(out, root, bounds, clip);
     }
 
-    emit_node_body(out, root, bounds, clip);
+    let visible = !is_contents && root.style.visibility == Visibility::Visible;
+    if visible {
+        emit_node_body(out, root, bounds, clip);
+    }
 
     if !root.children.is_empty() {
         let mut buckets = ContextBuckets::default();
@@ -52,28 +94,38 @@ pub(super) fn emit_context_subtree<'a>(
         buckets.positive_z.sort_by_key(|&(z, po, _)| (z, po));
 
         for (_, _, child) in buckets.negative_z {
-            emit_context_subtree(out, child, by_id, order_map, hovered_scrollbars);
+            emit_context_subtree(out, child, by_id, order_map, scrollbar_states);
         }
         for block in buckets.blocks {
-            if let Some(&bitem) = order_map.get(&block.id) {
+            if let Some(&bitem) = order_map.get(&block.id)
+                && block.style.visibility == Visibility::Visible
+            {
                 let bclip = bitem.clip_rect.or(block.clip_rect);
                 emit_node_body(out, block, bitem.bounds, bclip);
-                emit_node_overlay(out, block, bitem.bounds, bclip, false);
+                emit_node_overlay(
+                    out,
+                    block,
+                    bitem.bounds,
+                    bclip,
+                    scrollbar_states.for_node(block.id),
+                );
             }
         }
         for (is_boundary, _, child) in buckets.positioned_or_zero {
             if is_boundary {
-                emit_context_subtree(out, child, by_id, order_map, hovered_scrollbars);
+                emit_context_subtree(out, child, by_id, order_map, scrollbar_states);
             } else {
-                emit_non_ctx_positioned(out, child, by_id, order_map, hovered_scrollbars);
+                emit_non_ctx_positioned(out, child, by_id, order_map, scrollbar_states);
             }
         }
         for (_, _, child) in buckets.positive_z {
-            emit_context_subtree(out, child, by_id, order_map, hovered_scrollbars);
+            emit_context_subtree(out, child, by_id, order_map, scrollbar_states);
         }
     }
 
-    emit_node_overlay(out, root, bounds, clip, hovered_scrollbars.contains(&root.id));
+    if visible {
+        emit_node_overlay(out, root, bounds, clip, scrollbar_states.for_node(root.id));
+    }
     if needs_layer {
         out.push(DrawCommand::EndLayer);
     }
@@ -83,15 +135,21 @@ pub(super) fn emit_single_node(
     out: &mut Vec<DrawCommand>,
     node: &ResolvedNode,
     item: &StackingItem,
-    hovered_scrollbars: &[NodeId],
+    scrollbar_states: &ScrollbarStates<'_>,
 ) {
+    if node.style.sr_only {
+        return;
+    }
     let clip = item.clip_rect.or(node.clip_rect);
     let needs_layer = node_needs_layer(node);
     if needs_layer {
         push_begin_layer(out, node, item.bounds, clip);
     }
-    emit_node_body(out, node, item.bounds, clip);
-    emit_node_overlay(out, node, item.bounds, clip, hovered_scrollbars.contains(&node.id));
+    let visible = node.style.visibility == Visibility::Visible;
+    if visible {
+        emit_node_body(out, node, item.bounds, clip);
+        emit_node_overlay(out, node, item.bounds, clip, scrollbar_states.for_node(node.id));
+    }
     if needs_layer {
         out.push(DrawCommand::EndLayer);
     }
@@ -101,6 +159,7 @@ fn is_layer_boundary(node: &ResolvedNode, bounds: Rect) -> bool {
     creates_stacking_context(&node.style)
         || node_needs_layer(node)
         || has_overlay_scrollbar(node, bounds)
+        || has_horizontal_scrollbar(node, bounds)
 }
 
 fn emit_non_ctx_positioned<'a>(
@@ -108,19 +167,27 @@ fn emit_non_ctx_positioned<'a>(
     node: &'a ResolvedNode,
     by_id: &HashMap<NodeId, &'a ResolvedNode>,
     order_map: &HashMap<NodeId, &StackingItem>,
-    hovered_scrollbars: &[NodeId],
+    scrollbar_states: &ScrollbarStates<'_>,
 ) {
+    if node.style.sr_only {
+        return;
+    }
     let Some(&item) = order_map.get(&node.id) else {
         return;
     };
     let clip = item.clip_rect.or(node.clip_rect);
-    emit_node_body(out, node, item.bounds, clip);
+    let visible = node.style.visibility == Visibility::Visible;
+    if visible {
+        emit_node_body(out, node, item.bounds, clip);
+    }
     for cid in &node.children {
         if let Some(&child) = by_id.get(cid) {
-            emit_static_descendants(out, child, by_id, order_map);
+            emit_static_descendants(out, child, by_id, order_map, scrollbar_states);
         }
     }
-    emit_node_overlay(out, node, item.bounds, clip, hovered_scrollbars.contains(&node.id));
+    if visible {
+        emit_node_overlay(out, node, item.bounds, clip, scrollbar_states.for_node(node.id));
+    }
 }
 
 fn emit_static_descendants<'a>(
@@ -128,8 +195,17 @@ fn emit_static_descendants<'a>(
     node: &'a ResolvedNode,
     by_id: &HashMap<NodeId, &'a ResolvedNode>,
     order_map: &HashMap<NodeId, &StackingItem>,
+    scrollbar_states: &ScrollbarStates<'_>,
 ) {
-    if node.style.display == DisplayMode::None {
+    if node.style.display == DisplayMode::None || node.style.sr_only {
+        return;
+    }
+    if node.style.display == DisplayMode::Contents {
+        for cid in &node.children {
+            if let Some(&child) = by_id.get(cid) {
+                emit_static_descendants(out, child, by_id, order_map, scrollbar_states);
+            }
+        }
         return;
     }
     let Some(&item) = order_map.get(&node.id) else {
@@ -139,13 +215,18 @@ fn emit_static_descendants<'a>(
         return;
     }
     let clip = item.clip_rect.or(node.clip_rect);
-    emit_node_body(out, node, item.bounds, clip);
+    let visible = node.style.visibility == Visibility::Visible;
+    if visible {
+        emit_node_body(out, node, item.bounds, clip);
+    }
     for cid in &node.children {
         if let Some(&child) = by_id.get(cid) {
-            emit_static_descendants(out, child, by_id, order_map);
+            emit_static_descendants(out, child, by_id, order_map, scrollbar_states);
         }
     }
-    emit_node_overlay(out, node, item.bounds, clip, false);
+    if visible {
+        emit_node_overlay(out, node, item.bounds, clip, scrollbar_states.for_node(node.id));
+    }
 }
 
 fn collect_descendant<'a>(
@@ -155,7 +236,15 @@ fn collect_descendant<'a>(
     inside_pos: bool,
     buckets: &mut ContextBuckets<'a>,
 ) {
-    if node.style.display == DisplayMode::None {
+    if node.style.display == DisplayMode::None || node.style.sr_only {
+        return;
+    }
+    if node.style.display == DisplayMode::Contents {
+        for cid in &node.children {
+            if let Some(&child) = by_id.get(cid) {
+                collect_descendant(child, by_id, order_map, inside_pos, buckets);
+            }
+        }
         return;
     }
     let Some(&item) = order_map.get(&node.id) else {

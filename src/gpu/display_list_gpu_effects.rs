@@ -1,18 +1,23 @@
 //! Layer, shadow, outline, and gradient encoders for `vello_gpu::Scene`.
+//!
+//! Upstream gap (`vello_common 0.5.0` / `vello_gpu 0.5.0`): `Scene::push_layer(..., Some(mask), ..)`
+//! panics with `unimplemented!("mask layers are currently not supported")`; gradient alpha masks
+//! therefore compose via `Compose::DestIn` blend layers (and luminance masks use `pooled_layer.rs`
+//! + `luminance_mask_gpu.rs`). Remove the `DestIn` fallback once `vello_gpu` supports mask layers.
 
 use vello_gpu::Scene;
-use vello_gpu::filter_effects::{EdgeMode, Filter, FilterGraph, FilterPrimitive};
-use vello_gpu::kurbo::{Affine, Stroke};
+use vello_gpu::filter_effects::{EdgeMode, Filter, FilterFunction, FilterGraph, FilterPrimitive};
+use vello_gpu::kurbo::Affine;
 use vello_gpu::peniko::{BlendMode, Compose, Mix};
 
-pub(super) use super::display_list_gpu_helpers::to_peniko_gradient;
+use super::display_list_gpu_gradient::to_peniko_gradient;
 use super::display_list_gpu_helpers::{
-    rounded_path, to_alpha_color, to_kurbo_rect, transform_to_affine,
+    has_radius, rounded_path, to_alpha_color, to_kurbo_rect, to_peniko_blend, transform_to_affine,
 };
 use super::display_list_gpu_text::with_clip;
 use crate::ir::{
-    BoxShadow, CornerRadii, DropShadow, Gradient as IrGradient, MaskSpec, Outline, Rect,
-    Transform2D,
+    BlendMode as IrBlendMode, BoxShadow, CornerRadii, DropShadow, Gradient as IrGradient, MaskMode,
+    MaskSpec, Rect, Transform2D,
 };
 
 pub(super) struct LayerFrame {
@@ -20,7 +25,8 @@ pub(super) struct LayerFrame {
     pub(super) pushed_layers: u8,
     pub(super) pushed_clips: u8,
     pub(super) is_identity_transform: bool,
-    pub(super) mask: Option<(IrGradient, Rect, Affine)>,
+    pub(super) clip_rect: Option<Rect>,
+    pub(super) mask: Option<(IrGradient, MaskMode, Rect, Affine)>,
 }
 
 fn build_layer_filter(blur_radius: f32, drop_shadows: &[DropShadow]) -> Option<Filter> {
@@ -62,7 +68,9 @@ pub(super) fn encode_layer_begin(
     scene: &mut Scene,
     opacity: f32,
     blur_radius: f32,
+    blend_mode: IrBlendMode,
     mask: &MaskSpec,
+    mask_mode: MaskMode,
     mask_rect: Rect,
     drop_shadows: &[DropShadow],
     clip_rect: Option<Rect>,
@@ -72,8 +80,7 @@ pub(super) fn encode_layer_begin(
     layer_stack: &mut Vec<LayerFrame>,
 ) {
     let prev_transform = *current_transform;
-    let mut pushed_clips = 0_u8;
-    let mut pushed_layers = 0_u8;
+    let (mut pushed_clips, mut pushed_layers) = (0_u8, 0_u8);
     if let Some(cr) = clip_rect {
         scene.push_clip_rect(&to_kurbo_rect(cr));
         pushed_clips = pushed_clips.saturating_add(1);
@@ -86,8 +93,9 @@ pub(super) fn encode_layer_begin(
     let clip_path = clip_radii.map(|(r, rad)| rounded_path(r, rad));
     let filter = build_layer_filter(blur_radius, drop_shadows);
     let op = (opacity < 0.999).then_some(opacity.clamp(0.0, 1.0));
-    if clip_path.is_some() || op.is_some() || filter.is_some() {
-        scene.push_layer(clip_path.as_ref(), None, op, None, filter);
+    let blend = to_peniko_blend(blend_mode);
+    if clip_path.is_some() || op.is_some() || filter.is_some() || blend.is_some() {
+        scene.push_layer(clip_path.as_ref(), blend, op, None, filter);
         pushed_layers = pushed_layers.saturating_add(1);
     }
     let grad_mask = match mask {
@@ -103,7 +111,7 @@ pub(super) fn encode_layer_begin(
             pushed_clips = pushed_clips.saturating_add(1);
             scene.push_layer(None, None, None, None, None);
             pushed_layers = pushed_layers.saturating_add(1);
-            Some((g.clone(), mask_rect, *current_transform))
+            Some((g.clone(), mask_mode, mask_rect, *current_transform))
         }
     };
     layer_stack.push(LayerFrame {
@@ -111,6 +119,7 @@ pub(super) fn encode_layer_begin(
         pushed_layers,
         pushed_clips,
         is_identity_transform,
+        clip_rect,
         mask: grad_mask,
     });
 }
@@ -121,11 +130,14 @@ pub(super) fn encode_layer_end(
     layer_stack: &mut Vec<LayerFrame>,
 ) {
     if let Some(frame) = layer_stack.pop() {
-        if let Some((grad, mask_rect, mask_xf)) = frame.mask {
+        if let Some((grad, _mode, mask_rect, mask_xf)) = frame.mask {
+            let (peniko_grad, grad_xf) = to_peniko_gradient(mask_rect, &grad);
             scene.set_transform(mask_xf);
             scene.push_blend_layer(BlendMode::new(Mix::Normal, Compose::DestIn));
-            scene.set_paint(to_peniko_gradient(mask_rect, &grad));
+            scene.set_paint(peniko_grad);
+            scene.set_paint_transform(grad_xf);
             scene.fill_rect(&to_kurbo_rect(mask_rect));
+            scene.reset_paint_transform();
             scene.pop_layer();
         }
         *current_transform = frame.prev_transform;
@@ -156,6 +168,32 @@ pub(super) fn encode_fill(
     });
 }
 
+pub(super) fn encode_fill_with_transform(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    clip: Option<Rect>,
+    paint: impl Into<vello_gpu::PaintType>,
+    paint_xf: Affine,
+) {
+    with_clip(scene, clip, |s| {
+        s.set_paint(paint);
+        s.set_paint_transform(paint_xf);
+        if has_radius(radii) {
+            s.fill_path(&rounded_path(rect, radii));
+        } else {
+            s.fill_rect(&to_kurbo_rect(rect));
+        }
+        s.reset_paint_transform();
+    });
+}
+
+pub(super) fn is_uniform_radii(r: CornerRadii) -> bool {
+    (r.top_left - r.top_right).abs() < 0.05
+        && (r.top_left - r.bottom_right).abs() < 0.05
+        && (r.top_left - r.bottom_left).abs() < 0.05
+}
+
 pub(super) fn encode_box_shadow(
     scene: &mut Scene,
     rect: Rect,
@@ -163,13 +201,14 @@ pub(super) fn encode_box_shadow(
     shadow: BoxShadow,
     clip: Option<Rect>,
 ) {
+    let sr = Rect {
+        x: rect.x + shadow.offset_x - shadow.spread,
+        y: rect.y + shadow.offset_y - shadow.spread,
+        width: (rect.width + shadow.spread * 2.0).max(0.0),
+        height: (rect.height + shadow.spread * 2.0).max(0.0),
+    };
     with_clip(scene, clip, |s| {
-        let sr = Rect {
-            x: rect.x + shadow.offset_x - shadow.spread,
-            y: rect.y + shadow.offset_y - shadow.spread,
-            width: (rect.width + shadow.spread * 2.0).max(0.0),
-            height: (rect.height + shadow.spread * 2.0).max(0.0),
-        };
+        let sigma = shadow.blur.max(0.0) * 0.5;
         let rad = radii.top_left.max(0.0);
         s.set_paint(to_alpha_color(shadow.color));
         if shadow.inset {
@@ -177,66 +216,23 @@ pub(super) fn encode_box_shadow(
                 &rounded_path(rect, radii),
                 &to_kurbo_rect(sr),
                 rad,
-                shadow.blur.max(0.0) * 0.5,
+                sigma,
                 true,
             );
+        } else if is_uniform_radii(radii) {
+            s.fill_blurred_rounded_rect(&to_kurbo_rect(sr), rad, sigma);
         } else {
-            s.fill_blurred_rounded_rect(&to_kurbo_rect(sr), rad, shadow.blur.max(0.0) * 0.5);
-        }
-    });
-}
-
-pub(super) fn encode_outline(
-    scene: &mut Scene,
-    rect: Rect,
-    radii: CornerRadii,
-    outline: Outline,
-    clip: Option<Rect>,
-) {
-    if outline.width <= 0.0 || outline.color.a <= 0.0 {
-        return;
-    }
-    with_clip(scene, clip, |s| {
-        let expand = outline.offset + outline.width * 0.5;
-        let or = Rect {
-            x: rect.x - expand,
-            y: rect.y - expand,
-            width: (rect.width + expand * 2.0).max(0.0),
-            height: (rect.height + expand * 2.0).max(0.0),
-        };
-        let rad = CornerRadii {
-            top_left: (radii.top_left + expand).max(0.0),
-            top_right: (radii.top_right + expand).max(0.0),
-            bottom_right: (radii.bottom_right + expand).max(0.0),
-            bottom_left: (radii.bottom_left + expand).max(0.0),
-        };
-        s.set_paint(to_alpha_color(outline.color));
-        s.set_stroke(Stroke::new(f64::from(outline.width)));
-        s.stroke_path(&rounded_path(or, rad));
-    });
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn encode_scrollbar(
-    scene: &mut Scene,
-    viewport: Rect,
-    content_height: f32,
-    scroll_y: f32,
-    style: crate::ir::ScrollbarStyle,
-    hovered: bool,
-    clip: Option<Rect>,
-) {
-    with_clip(scene, clip, |s| {
-        if let Some(geom) = crate::paint::compute_vertical_scrollbar(
-            viewport,
-            content_height,
-            scroll_y,
-            style,
-            hovered,
-        ) {
-            let fallback = crate::ir::Color::from_srgb_u8(160, 160, 160, 140);
-            s.set_paint(to_alpha_color(style.thumb_color.unwrap_or(fallback)));
-            s.fill_path(&rounded_path(geom.thumb, CornerRadii::all(geom.thumb.width * 0.5)));
+            let has_blur = sigma > 0.05;
+            if has_blur {
+                let filter = Filter::from_function(FilterFunction::Blur {
+                    radius: sigma,
+                });
+                s.push_layer(None, None, None, None, Some(filter));
+            }
+            s.fill_path(&rounded_path(sr, radii));
+            if has_blur {
+                s.pop_layer();
+            }
         }
     });
 }

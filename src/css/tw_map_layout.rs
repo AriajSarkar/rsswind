@@ -3,13 +3,15 @@
 use std::collections::BTreeMap;
 
 use crate::ir::{
-    AlignMode, BoxSizing, ComputedStyle, ContainerType, DisplayMode, FlexDirection, JustifyMode,
+    BoxSizing, ComputedStyle, ContainerType, DisplayMode, FlexDirection, IntrinsicSize,
     OverflowMode, PositionMode, ScrollbarWidth,
 };
 
 use super::color::parse_color_with_vars;
 use super::effects_parse::split_top_level_ws;
-use super::tw_map_box::{apply_spacing_or_inset, parse_length_or_pct_opt};
+use super::tw_map_box::{apply_spacing_or_inset, parse_length_or_pct_opt_axis};
+use super::tw_map_flex::{apply_flex_grid_ext, parse_align, parse_justify};
+use super::tw_map_scroll::apply_scroll_or_grid_ext;
 use super::units::{UnitContext, parse_length, parse_number};
 
 /// Attempts to apply a layout/spacing/logical/overflow/scrollbar declaration.
@@ -25,16 +27,15 @@ pub(super) fn apply_layout_decl(
     match prop {
         "display" => style.display = parse_display(val).ok_or("invalid display")?,
         "flex-direction" => style.flex_direction = parse_flex_dir(val).ok_or("invalid flex-dir")?,
-        "flex-wrap" => style.flex_wrap = matches!(val, "wrap" | "wrap-reverse"),
+        "flex-wrap" => {
+            style.flex_wrap = matches!(val, "wrap" | "wrap-reverse");
+            style.flex_wrap_reverse = val == "wrap-reverse";
+        }
         "flex-grow" => style.flex_grow = parse_number(val).ok_or("invalid flex-grow")?,
         "flex-shrink" => style.flex_shrink = parse_number(val).ok_or("invalid flex-shrink")?,
-        "flex" => apply_flex_shorthand(style, val)?,
         "align-items" => style.align_items = parse_align(val).ok_or("invalid align-items")?,
         "justify-content" => {
             style.justify_content = parse_justify(val).ok_or("invalid justify-content")?;
-        }
-        "grid-template-columns" => {
-            style.grid_columns = parse_grid_cols(val).ok_or("invalid grid-template-columns")?;
         }
         "gap" => {
             let parts = split_top_level_ws(val);
@@ -50,24 +51,6 @@ pub(super) fn apply_layout_decl(
                 "content-box" => BoxSizing::ContentBox,
                 _ => return Err("invalid box-sizing"),
             };
-        }
-        "width" | "inline-size" => {
-            (style.width, style.width_pct) = parse_length_or_pct_opt(val, ctx)?;
-        }
-        "height" | "block-size" => {
-            (style.height, style.height_pct) = parse_length_or_pct_opt(val, ctx)?;
-        }
-        "min-width" | "min-inline-size" => {
-            (style.min_width, style.min_width_pct) = parse_length_or_pct_opt(val, ctx)?;
-        }
-        "min-height" | "min-block-size" => {
-            (style.min_height, style.min_height_pct) = parse_length_or_pct_opt(val, ctx)?;
-        }
-        "max-width" | "max-inline-size" => {
-            (style.max_width, style.max_width_pct) = parse_length_or_pct_opt(val, ctx)?;
-        }
-        "max-height" | "max-block-size" => {
-            (style.max_height, style.max_height_pct) = parse_length_or_pct_opt(val, ctx)?;
         }
         "aspect-ratio" => style.aspect_ratio = parse_aspect(val)?,
         "position" => style.position = parse_position(val).ok_or("invalid position")?,
@@ -114,7 +97,57 @@ pub(super) fn apply_layout_decl(
             }
             style.zoom = z;
         }
-        _ => return apply_spacing_or_inset(style, prop, val, ctx, rtl),
+        _ => {
+            if apply_sizing_or_misc(style, prop, val, ctx)?
+                || apply_flex_grid_ext(style, prop, val, ctx)?
+                || apply_scroll_or_grid_ext(style, prop, val, ctx, rtl)?
+            {
+                return Ok(true);
+            }
+            return apply_spacing_or_inset(style, prop, val, ctx, rtl);
+        }
+    }
+    Ok(true)
+}
+
+fn apply_sizing_or_misc(
+    style: &mut ComputedStyle,
+    prop: &str,
+    val: &str,
+    ctx: UnitContext,
+) -> Result<bool, &'static str> {
+    match prop {
+        "width" | "inline-size" => {
+            (style.width, style.width_pct, style.width_intrinsic) =
+                parse_dim_with_intrinsic(val, ctx, false)?;
+        }
+        "height" | "block-size" => {
+            (style.height, style.height_pct, style.height_intrinsic) =
+                parse_dim_with_intrinsic(val, ctx, true)?;
+        }
+        "min-width" | "min-inline-size" => {
+            (style.min_width, style.min_width_pct, style.min_width_intrinsic) =
+                parse_dim_with_intrinsic(val, ctx, false)?;
+        }
+        "min-height" | "min-block-size" => {
+            (style.min_height, style.min_height_pct, style.min_height_intrinsic) =
+                parse_dim_with_intrinsic(val, ctx, true)?;
+        }
+        "max-width" | "max-inline-size" => {
+            (style.max_width, style.max_width_pct, style.max_width_intrinsic) =
+                parse_dim_with_intrinsic(val, ctx, false)?;
+        }
+        "max-height" | "max-block-size" => {
+            (style.max_height, style.max_height_pct, style.max_height_intrinsic) =
+                parse_dim_with_intrinsic(val, ctx, true)?;
+        }
+        "interpolate-size" => {
+            style.interpolate_size_keywords = val.eq_ignore_ascii_case("allow-keywords");
+        }
+        "field-sizing" => {
+            style.field_sizing_content = val.eq_ignore_ascii_case("content");
+        }
+        _ => return Ok(false),
     }
     Ok(true)
 }
@@ -134,32 +167,35 @@ fn apply_scrollbar_color(
         return Err("scrollbar-color requires thumb and track");
     }
     let cur = style.text.color;
-    style.scrollbar.thumb_color =
-        Some(parse_color_with_vars(toks[0], cur, vars).ok_or("invalid scrollbar thumb color")?);
-    style.scrollbar.track_color =
-        Some(parse_color_with_vars(toks[1], cur, vars).ok_or("invalid scrollbar track color")?);
+    if toks[0] != "auto" {
+        style.scrollbar.thumb_color =
+            Some(parse_color_with_vars(toks[0], cur, vars).ok_or("invalid scrollbar thumb color")?);
+    }
+    if toks[1] != "auto" {
+        style.scrollbar.track_color =
+            Some(parse_color_with_vars(toks[1], cur, vars).ok_or("invalid scrollbar track color")?);
+    }
     Ok(())
 }
 
-fn apply_flex_shorthand(style: &mut ComputedStyle, val: &str) -> Result<(), &'static str> {
-    match val {
-        "none" => {
-            style.flex_grow = 0.0;
-            style.flex_shrink = 0.0;
-        }
-        "auto" | "1" => {
-            style.flex_grow = 1.0;
-            style.flex_shrink = 1.0;
-        }
-        _ => {
-            let toks = split_top_level_ws(val);
-            style.flex_grow = parse_number(toks.first().copied().unwrap_or("")).ok_or("invalid")?;
-            if let Some(s) = toks.get(1) {
-                style.flex_shrink = parse_number(s).ok_or("invalid flex-shrink")?;
-            }
-        }
+type ParsedDim = (Option<f32>, Option<f32>, Option<IntrinsicSize>);
+
+fn parse_dim_with_intrinsic(
+    val: &str,
+    ctx: UnitContext,
+    vertical: bool,
+) -> Result<ParsedDim, &'static str> {
+    let intr = match val {
+        "min-content" => Some(IntrinsicSize::MinContent),
+        "max-content" => Some(IntrinsicSize::MaxContent),
+        "fit-content" => Some(IntrinsicSize::FitContent),
+        _ => None,
+    };
+    if intr.is_some() {
+        return Ok((None, None, intr));
     }
-    Ok(())
+    let (px, pct) = parse_length_or_pct_opt_axis(val, ctx, vertical)?;
+    Ok((px, pct, None))
 }
 
 fn parse_aspect(val: &str) -> Result<Option<f32>, &'static str> {
@@ -177,20 +213,13 @@ fn parse_aspect(val: &str) -> Result<Option<f32>, &'static str> {
     parse_number(val).map(Some).ok_or("invalid aspect-ratio")
 }
 
-fn parse_grid_cols(val: &str) -> Option<u16> {
-    if let Some(rest) = val.strip_prefix("repeat(").and_then(|s| s.strip_suffix(')')) {
-        let (count, _) = rest.split_once(',')?;
-        return count.trim().parse::<u16>().ok();
-    }
-    let cols = split_top_level_ws(val).len();
-    (cols > 0).then(|| u16::try_from(cols).ok()).flatten()
-}
-
 fn parse_display(val: &str) -> Option<DisplayMode> {
     match val {
-        "block" | "inline-block" | "inline" | "table" | "table-row" | "table-cell" => {
-            Some(DisplayMode::Block)
-        }
+        "block" | "table" | "table-row" | "table-cell" => Some(DisplayMode::Block),
+        "inline" => Some(DisplayMode::Inline),
+        "inline-block" => Some(DisplayMode::InlineBlock),
+        "contents" => Some(DisplayMode::Contents),
+        "flow-root" => Some(DisplayMode::FlowRoot),
         "flex" | "inline-flex" => Some(DisplayMode::Flex),
         "grid" | "inline-grid" => Some(DisplayMode::Grid),
         "none" => Some(DisplayMode::None),
@@ -204,29 +233,6 @@ fn parse_flex_dir(val: &str) -> Option<FlexDirection> {
         "column" => Some(FlexDirection::Column),
         "row-reverse" => Some(FlexDirection::RowReverse),
         "column-reverse" => Some(FlexDirection::ColumnReverse),
-        _ => None,
-    }
-}
-
-fn parse_align(val: &str) -> Option<AlignMode> {
-    match val {
-        "stretch" => Some(AlignMode::Stretch),
-        "start" | "flex-start" => Some(AlignMode::Start),
-        "center" => Some(AlignMode::Center),
-        "end" | "flex-end" => Some(AlignMode::End),
-        "baseline" => Some(AlignMode::Baseline),
-        _ => None,
-    }
-}
-
-fn parse_justify(val: &str) -> Option<JustifyMode> {
-    match val {
-        "start" | "flex-start" => Some(JustifyMode::Start),
-        "center" => Some(JustifyMode::Center),
-        "end" | "flex-end" => Some(JustifyMode::End),
-        "space-between" => Some(JustifyMode::SpaceBetween),
-        "space-around" => Some(JustifyMode::SpaceAround),
-        "space-evenly" => Some(JustifyMode::SpaceEvenly),
         _ => None,
     }
 }

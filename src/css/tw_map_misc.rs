@@ -21,14 +21,16 @@ pub(super) fn parse_font_weight(val: &str) -> Option<u16> {
 
 pub(super) fn parse_cursor(val: &str) -> Option<CursorKind> {
     match val {
-        "default" | "auto" => Some(CursorKind::Default),
+        "default" | "auto" | "wait" | "progress" | "help" | "crosshair" | "zoom-in"
+        | "zoom-out" | "copy" | "alias" | "context-menu" | "cell" | "vertical-text"
+        | "all-scroll" => Some(CursorKind::Default),
         "pointer" => Some(CursorKind::Pointer),
         "text" => Some(CursorKind::Text),
-        "not-allowed" => Some(CursorKind::NotAllowed),
-        "grab" => Some(CursorKind::Grab),
+        "not-allowed" | "no-drop" => Some(CursorKind::NotAllowed),
+        "grab" | "move" => Some(CursorKind::Grab),
         "grabbing" => Some(CursorKind::Grabbing),
-        "ew-resize" => Some(CursorKind::EwResize),
-        "ns-resize" => Some(CursorKind::NsResize),
+        "ew-resize" | "col-resize" | "e-resize" | "w-resize" => Some(CursorKind::EwResize),
+        "ns-resize" | "row-resize" | "n-resize" | "s-resize" => Some(CursorKind::NsResize),
         _ => None,
     }
 }
@@ -38,12 +40,38 @@ pub(super) fn parse_transitions(val: &str) -> Result<Vec<TransitionSpec>, &'stat
         return Ok(Vec::new());
     }
     let mut specs = Vec::new();
-    for item in val.split(',') {
-        let toks = split_top_level_ws(item);
-        let property = (*toks.first().ok_or("empty transition")?).to_owned();
-        let duration_ms = toks.get(1).and_then(|t| parse_time_ms(t)).unwrap_or(150.0);
-        let timing = toks.get(2).copied().unwrap_or("ease").to_owned();
-        let delay_ms = toks.get(3).and_then(|t| parse_time_ms(t)).unwrap_or(0.0);
+    for item in super::color_parse::split_top_level_commas(val) {
+        let (mut property, mut duration_ms, mut delay_ms, mut timing, mut times) =
+            ("all".to_owned(), 0.0_f32, 0.0_f32, "ease".to_owned(), 0_u8);
+        let toks = split_top_level_ws(&item);
+        if toks.is_empty() {
+            return Err("empty transition");
+        }
+        for tok in toks {
+            if let Some(ms) = parse_time_ms(tok) {
+                if times == 0 {
+                    duration_ms = ms;
+                } else {
+                    delay_ms = ms;
+                }
+                times += 1;
+            } else if matches!(
+                tok,
+                "linear"
+                    | "ease"
+                    | "ease-in"
+                    | "ease-out"
+                    | "ease-in-out"
+                    | "step-start"
+                    | "step-end"
+            ) || tok.starts_with("cubic-bezier(")
+                || tok.starts_with("steps(")
+            {
+                tok.clone_into(&mut timing);
+            } else {
+                tok.clone_into(&mut property);
+            }
+        }
         specs.push(TransitionSpec {
             property,
             duration_ms,
@@ -58,17 +86,23 @@ pub(super) fn apply_transition_duration(
     style: &mut ComputedStyle,
     val: &str,
 ) -> Result<(), &'static str> {
-    let ms = parse_time_ms(val).ok_or("invalid transition-duration")?;
+    let items: Vec<f32> = val
+        .split(',')
+        .map(|s| parse_time_ms(s.trim()).ok_or("invalid transition-duration"))
+        .collect::<Result<_, _>>()?;
+    if items.is_empty() {
+        return Err("invalid transition-duration");
+    }
     if style.transitions.is_empty() {
         style.transitions.push(TransitionSpec {
             property: "all".to_owned(),
-            duration_ms: ms,
+            duration_ms: items[0],
             delay_ms: 0.0,
             timing: "ease".to_owned(),
         });
     } else {
-        for tr in &mut style.transitions {
-            tr.duration_ms = ms;
+        for (i, tr) in style.transitions.iter_mut().enumerate() {
+            tr.duration_ms = items.get(i).or_else(|| items.last()).copied().unwrap_or(0.0);
         }
     }
     Ok(())
@@ -114,6 +148,12 @@ pub(super) fn parse_radii(val: &str, ctx: UnitContext) -> Option<CornerRadii> {
             bottom_right: p(tl)?,
             bottom_left: p(tr)?,
         }),
+        [tl, tr, br] => Some(CornerRadii {
+            top_left: p(tl)?,
+            top_right: p(tr)?,
+            bottom_right: p(br)?,
+            bottom_left: p(tr)?,
+        }),
         [tl, tr, br, bl] => Some(CornerRadii {
             top_left: p(tl)?,
             top_right: p(tr)?,
@@ -130,6 +170,8 @@ pub(super) fn parse_line_style(val: &str) -> Option<LineStyle> {
         "solid" => Some(LineStyle::Solid),
         "dashed" => Some(LineStyle::Dashed),
         "dotted" => Some(LineStyle::Dotted),
+        "double" => Some(LineStyle::Double),
+        "wavy" => Some(LineStyle::Wavy),
         _ => None,
     }
 }
@@ -145,10 +187,11 @@ pub(super) fn push_unsupported(out: &mut Vec<Diagnostic>, prop: &str, val: &str,
 
 pub(super) fn decl_apply_rank(prop: &str) -> u8 {
     match prop {
-        "font-size" => 0,
+        "font-size" | "color-scheme" => 0,
         "color" => 1,
         "border" | "border-width" | "border-style" | "border-color" | "overflow" | "padding"
-        | "margin" | "inset" | "gap" | "outline" | "transition" | "background" => 2,
+        | "margin" | "inset" | "gap" | "outline" | "transition" | "animation"
+        | "animation-name" | "background" => 2,
         _ => 3,
     }
 }
@@ -160,7 +203,12 @@ pub(super) fn inherit_from_parent(parent: Option<&ComputedStyle>) -> ComputedSty
         style.text.text_overflow = TextOverflow::Clip;
         style.text_aa = p.text_aa;
         style.cursor = p.cursor;
+        style.user_select = p.user_select;
         style.user_select_none = p.user_select_none;
+        style.caret_color = p.caret_color;
+        style.accent_color = p.accent_color;
+        style.selection_bg = p.selection_bg;
+        style.selection_fg = p.selection_fg;
         style.pointer_events_none = p.pointer_events_none;
     }
     style

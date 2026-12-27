@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use super::media::CustomVariant;
+use super::selector_pseudo::{match_pseudo, match_pseudo_with_arg};
 use super::selector_scan::{
     Combinator, for_each_top_level_comma, has_combinator_byte, match_attr, maybe_expand_variant,
     read_balanced, read_ident, tokenize_combinators,
 };
-use super::selector_spec::max_selector_list_specificity;
 
 /// CSS specificity tuple ordered by `(ids, classes/attrs/pseudos, elements)`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,16 +38,29 @@ pub struct ElementState {
     pub attrs: BTreeMap<String, String>,
     pub hover: bool,
     pub focus: bool,
+    pub focus_within: bool,
     pub focus_visible: bool,
     pub active: bool,
     pub disabled: bool,
     pub checked: bool,
+    pub open: bool,
+    pub required: bool,
+    pub invalid: bool,
+    pub read_only: bool,
     pub is_first_child: bool,
     pub is_last_child: bool,
+    pub sibling_index: usize,
+    pub sibling_count: usize,
+    pub type_index: usize,
+    pub type_count: usize,
+    pub is_empty: bool,
+    pub placeholder_shown: bool,
+    pub indeterminate: bool,
     pub is_root: bool,
     pub is_rtl: bool,
     pub ancestors: Vec<ElementState>,
     pub prev_siblings: Vec<ElementState>,
+    pub descendants: Vec<ElementState>,
 }
 
 impl ElementState {
@@ -185,12 +198,10 @@ fn match_compound(
                 i = next;
             }
             b':' => {
-                let start = if bytes.get(i + 1) == Some(&b':') {
-                    i + 2
-                } else {
-                    i + 1
-                };
-                let (pseudo, next) = read_ident(compound, start);
+                if bytes.get(i + 1) == Some(&b':') {
+                    return None;
+                }
+                let (pseudo, next) = read_ident(compound, i + 1);
                 let (arg, after_arg) = if bytes.get(next) == Some(&b'(') {
                     let (a, n) = read_balanced(compound, next, b'(', b')')?;
                     (Some(a), n)
@@ -213,58 +224,4 @@ fn match_compound(
         }
     }
     Some(spec)
-}
-
-fn match_pseudo_with_arg(
-    elem: &ElementState,
-    pseudo: &str,
-    arg: Option<&str>,
-    variants: &[CustomVariant],
-    spec: &mut Specificity,
-) -> bool {
-    if pseudo.eq_ignore_ascii_case("where") {
-        return arg.is_some_and(|a| match_selector_list(a, elem, variants).is_some());
-    }
-    if pseudo.eq_ignore_ascii_case("is") {
-        return if let Some(a) = arg
-            && match_selector_list(a, elem, variants).is_some()
-        {
-            *spec = spec.add(max_selector_list_specificity(a, variants));
-            true
-        } else {
-            false
-        };
-    }
-    if pseudo.eq_ignore_ascii_case("not") {
-        return if let Some(a) = arg
-            && match_selector_list(a, elem, variants).is_none()
-        {
-            *spec = spec.add(max_selector_list_specificity(a, variants));
-            true
-        } else {
-            false
-        };
-    }
-    if match_pseudo(elem, &pseudo.to_ascii_lowercase()) {
-        spec.classes = spec.classes.saturating_add(1);
-        true
-    } else {
-        false
-    }
-}
-
-fn match_pseudo(elem: &ElementState, pseudo: &str) -> bool {
-    match pseudo {
-        "hover" => elem.hover,
-        "focus" => elem.focus || elem.focus_visible,
-        "focus-visible" => elem.focus_visible,
-        "active" => elem.active,
-        "disabled" => elem.disabled,
-        "enabled" => !elem.disabled,
-        "checked" => elem.checked,
-        "first-child" => elem.is_first_child,
-        "last-child" => elem.is_last_child,
-        "root" => elem.is_root || elem.tag.eq_ignore_ascii_case("html"),
-        _ => false,
-    }
 }

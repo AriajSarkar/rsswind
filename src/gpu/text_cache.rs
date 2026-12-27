@@ -4,7 +4,10 @@ use std::collections::HashMap;
 
 use parley::{FontContext, FontData, Layout, LayoutContext, PositionedLayoutItem};
 
-use crate::ir::{OverflowWrap, Rect, TextAlign, TextOverflow, TextStyle, WhiteSpace};
+use crate::ir::{
+    OverflowWrap, Rect, TextAlign, TextBoxEdge, TextBoxTrim, TextOverflow, TextStyle,
+    TextTransform, TextWrap, WhiteSpace, WordBreak,
+};
 use crate::layout::text::{TextDirection, resolve_text_layout};
 
 pub(crate) const MAX_TEXT_CACHE_ENTRIES: usize = 1024;
@@ -18,6 +21,15 @@ pub(crate) struct CachedGlyphRun {
     pub(crate) glyphs: Vec<vello_cpu::Glyph>,
 }
 
+/// Per-line geometry retained for GPU `text-decoration` strokes.
+#[derive(Clone, Copy)]
+pub(crate) struct CachedLineSpan {
+    pub(crate) x0: f32,
+    pub(crate) x1: f32,
+    pub(crate) baseline: f32,
+    pub(crate) line_h: f32,
+}
+
 /// Cached shaped text layout measured in logical pixels plus effective `parley` scale.
 pub(crate) struct CachedTextLayout {
     pub(crate) layout_w: f32,
@@ -25,6 +37,7 @@ pub(crate) struct CachedTextLayout {
     pub(crate) line_count: usize,
     pub(crate) eff_scale: f32,
     pub(crate) runs: Vec<CachedGlyphRun>,
+    pub(crate) line_spans: Vec<CachedLineSpan>,
     last_used: u64,
 }
 
@@ -42,6 +55,12 @@ struct TextCacheKey {
     white_space: WhiteSpace,
     text_overflow: TextOverflow,
     text_align: TextAlign,
+    text_wrap: TextWrap,
+    text_box_trim: TextBoxTrim,
+    text_box_edge: TextBoxEdge,
+    text_transform: TextTransform,
+    word_break: WordBreak,
+    line_clamp: Option<u16>,
     features: Vec<([u8; 4], u32)>,
     scale_bits: u32,
     max_width_bits: Option<u32>,
@@ -69,13 +88,21 @@ impl TextCacheKey {
         self.white_space = style.white_space;
         self.text_overflow = style.text_overflow;
         self.text_align = style.text_align;
+        self.text_wrap = style.text_wrap;
+        self.text_box_trim = style.text_box_trim;
+        self.text_box_edge = style.text_box_edge;
+        self.text_transform = style.text_transform;
+        self.word_break = style.word_break;
+        self.line_clamp = style.line_clamp;
         self.features.clear();
         self.features.extend_from_slice(&style.features);
         self.scale_bits = norm_f32_bits(scale);
-        let uses_width = style.white_space == WhiteSpace::Normal
-            || style.text_overflow == TextOverflow::Ellipsis;
-        let uses_height = style.white_space == WhiteSpace::Normal
-            && style.text_overflow == TextOverflow::Ellipsis;
+        let wraps = matches!(
+            style.white_space,
+            WhiteSpace::Normal | WhiteSpace::PreWrap | WhiteSpace::PreLine
+        );
+        let uses_width = wraps || style.text_overflow == TextOverflow::Ellipsis;
+        let uses_height = wraps && style.text_overflow == TextOverflow::Ellipsis;
         self.max_width_bits = uses_width.then(|| norm_f32_bits(bounds.width));
         self.max_height_bits = uses_height.then(|| norm_f32_bits(bounds.height));
     }
@@ -176,7 +203,15 @@ fn extract_cached_layout(layout: &Layout<()>, last_used: u64) -> CachedTextLayou
     let inv = 1.0 / eff_scale;
     let mut line_count = 0usize;
     let mut runs = Vec::new();
+    let mut line_spans = Vec::new();
     for line in layout.lines() {
+        let lm = line.metrics();
+        line_spans.push(CachedLineSpan {
+            x0: lm.offset * inv,
+            x1: (lm.offset + lm.advance) * inv,
+            baseline: lm.baseline * inv,
+            line_h: lm.line_height * inv,
+        });
         line_count = line_count.saturating_add(1);
         for item in line.items() {
             let PositionedLayoutItem::GlyphRun(run) = item else {
@@ -207,6 +242,7 @@ fn extract_cached_layout(layout: &Layout<()>, last_used: u64) -> CachedTextLayou
         line_count,
         eff_scale,
         runs,
+        line_spans,
         last_used,
     }
 }

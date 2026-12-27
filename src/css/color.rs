@@ -6,6 +6,7 @@ use color::{AlphaColor, DisplayP3, LinearSrgb, Oklab, Oklch, Srgb};
 
 use crate::ir::{Color, ColorSpace};
 
+use super::color_mix_extra::{parse_extra_color_mix, parse_hwb, parse_lab, parse_lch};
 use super::color_parse::{
     named_color, parse_color_fn, parse_color_mix, parse_hex, parse_hsl, parse_oklab, parse_oklch,
     parse_rgb, split_fn_call,
@@ -50,13 +51,29 @@ pub fn parse_color(input: &str, current_color: Color) -> Option<Color> {
         return parse_hex(hex);
     }
     if let Some((name, args)) = split_fn_call(trimmed) {
-        return match name.to_ascii_lowercase().as_str() {
+        let lower_fn = name.to_ascii_lowercase();
+        let is_rel = args.len() >= 5 && args[..5].eq_ignore_ascii_case("from ");
+        return match lower_fn.as_str() {
+            "rgb" | "rgba" | "hsl" | "hsla" | "oklab" | "oklch" if is_rel => {
+                super::color_relative::parse_relative_color(
+                    &lower_fn,
+                    args,
+                    current_color,
+                    &BTreeMap::new(),
+                    false,
+                )
+            }
             "rgb" | "rgba" => parse_rgb(args),
             "hsl" | "hsla" => parse_hsl(args),
+            "hwb" => parse_hwb(args),
+            "lab" => parse_lab(args),
+            "lch" => parse_lch(args),
             "oklab" => parse_oklab(args),
             "oklch" => parse_oklch(args),
             "color" => parse_color_fn(args),
-            "color-mix" => parse_color_mix(args, current_color),
+            "color-mix" => parse_color_mix(args, current_color)
+                .or_else(|| parse_extra_color_mix(args, current_color)),
+            "light-dark" => super::color_relative::parse_light_dark(args, current_color, false),
             _ => None,
         };
     }

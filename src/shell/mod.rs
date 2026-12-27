@@ -1,6 +1,8 @@
 //! Platform windowing, accessibility, input, and clipboard integration.
 
 pub mod a11y;
+#[cfg(feature = "shell")]
+mod a11y_accesskit;
 pub mod clipboard;
 #[cfg(feature = "shell")]
 pub mod gpu_presenter;
@@ -11,13 +13,23 @@ pub mod window;
 pub mod winit_host;
 
 #[cfg(test)]
+#[path = "test/core.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "test/phase2.rs"]
+mod tests_phase2;
+#[cfg(all(test, feature = "shell"))]
+#[path = "test/phase7.rs"]
+mod tests_phase7;
+#[cfg(all(test, feature = "shell"))]
+#[path = "test/phase8.rs"]
+mod tests_phase8;
 
 pub use self::a11y::{
     A11yActionOutcome, A11yNode, A11yTree, apply_a11y_outcome, build_a11y_tree, dispatch_a11y_click,
 };
 #[cfg(feature = "shell")]
-pub use self::a11y::{
+pub use self::a11y_accesskit::{
     dispatch_accesskit_action, to_accesskit_role, to_accesskit_update,
     window_attributes_for_accesskit,
 };

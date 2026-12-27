@@ -1,7 +1,9 @@
-//! Multi-pass GPU `backdrop-filter: blur()` entry points for `vello_gpu`.
+//! Multi-pass GPU `backdrop-filter` entry points for `vello_gpu`.
 //!
-//! Lazily allocates intermediate textures only when a [`DisplayList`] contains a
-//! [`DrawCommand::BackdropBlur`], leaving normal frames at zero extra cost.
+//! Upstream gap (`vello_gpu 0.5.0`): no built-in backdrop-sampling/backdrop-filter primitive.
+//! Implemented with lazily allocated scratch textures + pooled offscreen render targets on public
+//! `wgpu` APIs (zero fork, zero `unsafe`; normal frames pay zero extra VRAM). Remove once
+//! `vello_gpu` ships native backdrop-filter support.
 
 use vello_gpu::kurbo::Affine;
 use vello_gpu::peniko::{ImageQuality, ImageSampler};
@@ -9,11 +11,9 @@ use vello_gpu::{
     Image, ImageSource, RenderOptions, RenderTarget, Scene, TextureBindings, TextureRegion,
 };
 
-use super::display_list_gpu_backdrop_pass::{
-    BACKDROP_TEXTURE_ID, BackdropScratch, apply_blur_pass, flush_chunk, gpu_err,
-};
+use super::display_list_gpu_backdrop_pass::{BACKDROP_TEXTURE_ID, BackdropScratch, gpu_err};
 use super::display_list_gpu_helpers::make_offscreen_target;
-use super::display_list_gpu_text::encode_command;
+use super::pooled_pass::{PassCtx, needs_pooled_pass, render_slice_to};
 use super::readback::submit_and_readback_rgba8;
 use super::renderer::GpuRenderer;
 use crate::error::Result;
@@ -21,11 +21,8 @@ use crate::ir::{Color, Rect};
 use crate::layout::text::sanitize_dpi_scale;
 use crate::paint::{DisplayList, DrawCommand, RenderedFrame};
 
-pub(super) fn has_backdrop_blur(commands: &[DrawCommand]) -> bool {
-    commands.iter().any(|cmd| {
-        matches!(cmd, DrawCommand::BackdropBlur { blur_radius, rect, .. }
-            if *blur_radius * 0.5 > 0.05 && rect.width > 0.0 && rect.height > 0.0)
-    })
+pub(super) fn has_intermediate_pass(commands: &[DrawCommand]) -> bool {
+    needs_pooled_pass(commands)
 }
 
 pub(super) fn render_with_backdrop_offscreen(
@@ -35,8 +32,10 @@ pub(super) fn render_with_backdrop_offscreen(
     display_list: &DisplayList,
     dpi_scale: f32,
 ) -> Result<RenderedFrame> {
-    gpu.reconfigure(width, height, wgpu::TextureFormat::Rgba8Unorm)?;
-    let (tex, view) = render_intermediate(gpu, width, height, display_list, dpi_scale, None)?;
+    let target_fmt = wgpu::TextureFormat::Rgba8Unorm;
+    gpu.reconfigure(width, height, target_fmt)?;
+    let (tex, view) =
+        render_intermediate(gpu, width, height, target_fmt, display_list, dpi_scale, None)?;
     let target =
         make_offscreen_target(&gpu.device, tex, view, u32::from(width), u32::from(height))?;
     let encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -63,9 +62,24 @@ pub(super) fn render_with_backdrop_surface(
     surface_texture: &wgpu::SurfaceTexture,
     format: wgpu::TextureFormat,
 ) -> Result<()> {
-    gpu.reconfigure(width, height, wgpu::TextureFormat::Rgba8Unorm)?;
-    let _ = render_intermediate(gpu, width, height, display_list, dpi_scale, fallback_clear)?;
-    gpu.reconfigure(width, height, format)?;
+    let scratch_fmt = if format.is_srgb() {
+        wgpu::TextureFormat::Rgba8Unorm
+    } else {
+        format
+    };
+    gpu.reconfigure(width, height, scratch_fmt)?;
+    let _ = render_intermediate(
+        gpu,
+        width,
+        height,
+        scratch_fmt,
+        display_list,
+        dpi_scale,
+        fallback_clear,
+    )?;
+    if scratch_fmt != format {
+        gpu.reconfigure(width, height, format)?;
+    }
     let scratch = gpu.backdrop.as_ref().ok_or_else(|| gpu_err("backdrop scratch missing"))?;
     let mut blit = Scene::new(width, height);
     blit.set_paint(Image {
@@ -99,6 +113,7 @@ fn render_intermediate(
     gpu: &mut GpuRenderer,
     width: u16,
     height: u16,
+    format: wgpu::TextureFormat,
     display_list: &DisplayList,
     dpi_scale: f32,
     fallback_clear: Option<Color>,
@@ -109,57 +124,40 @@ fn render_intermediate(
         gpu.cached_bindings = TextureBindings::new();
         gpu.bound_ids.clear();
     }
-    if !gpu.backdrop.as_ref().is_some_and(|s| s.width == width && s.height == height) {
-        gpu.backdrop = Some(BackdropScratch::new(&gpu.device, width, height));
+    if !gpu
+        .backdrop
+        .as_ref()
+        .is_some_and(|s| s.width == width && s.height == height && s.format == format)
+    {
+        gpu.backdrop = Some(BackdropScratch::new(&gpu.device, width, height, format));
     }
-    let mut scene = Scene::new(width, height);
-    let mut clear = fallback_clear.unwrap_or(Color::TRANSPARENT);
-    let mut current_transform = Affine::scale(f64::from(scale));
-    scene.set_transform(current_transform);
-    let vp = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: f32::from(width) / scale,
-        height: f32::from(height) / scale,
+    let (inter_tex, inter_view) = {
+        let s = gpu.backdrop.as_ref().ok_or_else(|| gpu_err("backdrop scratch missing"))?;
+        (s.inter_tex.clone(), s.inter_view.clone())
     };
-    let (mut layer_stack, mut is_first) = (Vec::new(), true);
-    for cmd in &display_list.commands {
-        if let DrawCommand::BackdropBlur {
-            rect,
-            radii,
-            blur_radius,
-            clip,
-        } = cmd
-            && layer_stack.is_empty()
-        {
-            flush_chunk(gpu, &scene, clear, is_first)?;
-            is_first = false;
-            apply_blur_pass(gpu, width, height, scale, *rect, *radii, *blur_radius, *clip)?;
-            scene.reset();
-            scene.set_transform(current_transform);
-            continue;
-        }
-        encode_command(
-            gpu,
-            cmd,
-            scale,
-            vp,
-            fallback_clear,
-            &mut scene,
-            &mut clear,
-            &mut current_transform,
-            &mut layer_stack,
-        );
-    }
-    while let Some(frame) = layer_stack.pop() {
-        for _ in 0..frame.pushed_layers {
-            scene.pop_layer();
-        }
-        for _ in 0..frame.pushed_clips {
-            scene.pop_clip();
-        }
-    }
-    flush_chunk(gpu, &scene, clear, is_first)?;
-    let s = gpu.backdrop.as_ref().ok_or_else(|| gpu_err("backdrop scratch missing"))?;
-    Ok((s.inter_tex.clone(), s.inter_view.clone()))
+    let clear = fallback_clear.unwrap_or(Color::TRANSPARENT);
+    let ctx = PassCtx {
+        width,
+        height,
+        scale,
+        vp: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: f32::from(width) / scale,
+            height: f32::from(height) / scale,
+        },
+        fallback_clear,
+    };
+    render_slice_to(
+        gpu,
+        &ctx,
+        &display_list.commands,
+        &inter_tex,
+        &inter_view,
+        Affine::scale(f64::from(scale)),
+        clear,
+        true,
+        0,
+    )?;
+    Ok((inter_tex, inter_view))
 }

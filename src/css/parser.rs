@@ -25,6 +25,10 @@ pub(super) enum TopLevelItem {
         query: String,
         body: Vec<TopLevelItem>,
     },
+    Supports {
+        query: String,
+        body: Vec<TopLevelItem>,
+    },
     Container {
         query: ContainerQuery,
         body: Vec<TopLevelItem>,
@@ -43,6 +47,7 @@ pub(super) enum AtRulePrelude {
     Layer(Vec<String>),
     Theme,
     Media(String),
+    Supports(String),
     Container(ContainerQuery),
     StartingStyle,
     CustomVariant(super::media::CustomVariant),
@@ -74,6 +79,7 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
             }
             "layer" => parse_layer_names(input).map(AtRulePrelude::Layer),
             "media" => Ok(AtRulePrelude::Media(take_remaining(input).to_owned())),
+            "supports" => Ok(AtRulePrelude::Supports(take_remaining(input).to_owned())),
             "container" => {
                 Ok(AtRulePrelude::Container(parse_container_prelude(take_remaining(input))))
             }
@@ -97,7 +103,8 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                     Ok(AtRulePrelude::Keyframes(kf.to_owned()))
                 }
             }
-            "import" => {
+            "import" | "charset" | "namespace" | "font-face" | "scope" | "view-transition"
+            | "position-try" => {
                 let _ = take_remaining(input);
                 Ok(AtRulePrelude::Ignore)
             }
@@ -136,6 +143,10 @@ impl<'i> AtRuleParser<'i> for TopLevelParser {
                 body: parse_nested_items(input)?,
             }),
             AtRulePrelude::Media(query) => Ok(TopLevelItem::Media {
+                query,
+                body: parse_nested_items(input)?,
+            }),
+            AtRulePrelude::Supports(query) => Ok(TopLevelItem::Supports {
                 query,
                 body: parse_nested_items(input)?,
             }),

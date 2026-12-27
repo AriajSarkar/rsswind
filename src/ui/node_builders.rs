@@ -7,6 +7,7 @@ use crate::ir::{NodeId, RgbaImage};
 
 use super::node::Node;
 use super::node_types::{NodeKind, Role};
+use super::virtual_rows::{VirtualHeights, VirtualRows};
 
 impl Node {
     /// Assigns deterministic collision-free [`NodeId`] values to nodes holding `NodeId(0)`.
@@ -40,6 +41,125 @@ impl Node {
         for child in &mut self.children {
             child.assign_missing_ids(next, occupied);
         }
+    }
+
+    #[must_use]
+    pub fn on_click<F: Fn(NodeId) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_click = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub fn on_double_click<F: Fn(NodeId) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_double_click = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub fn on_right_click<F: Fn(NodeId) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_right_click = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub fn on_scroll<F: Fn([f32; 2]) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_scroll = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub fn on_input<F: Fn(&str) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_input = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub fn on_change<F: Fn(&str) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_change = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub fn on_key<F: Fn(&super::node_types::KeyEvent) -> bool + Send + Sync + 'static>(
+        mut self,
+        f: F,
+    ) -> Self {
+        self.on_key = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub fn on_focus<F: Fn(NodeId) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_focus = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub fn on_blur<F: Fn(NodeId) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_blur = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub const fn virtual_rows(mut self, rows: VirtualRows) -> Self {
+        self.virtual_rows = Some(rows);
+        self
+    }
+    #[must_use]
+    pub fn virtual_heights(mut self, heights: VirtualHeights) -> Self {
+        self.virtual_heights = Some(heights);
+        self
+    }
+    #[must_use]
+    pub const fn multiline(mut self, multiline: bool) -> Self {
+        self.multiline = multiline;
+        self
+    }
+    #[must_use]
+    pub const fn indeterminate(mut self, indeterminate: bool) -> Self {
+        self.indeterminate = indeterminate;
+        self
+    }
+    #[must_use]
+    pub const fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+    #[must_use]
+    pub const fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+    #[must_use]
+    pub const fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+    #[must_use]
+    pub const fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+    #[must_use]
+    pub const fn auto_focus(mut self, auto_focus: bool) -> Self {
+        self.auto_focus = auto_focus;
+        self
+    }
+    #[must_use]
+    pub const fn modal(mut self, modal: bool) -> Self {
+        self.modal = modal;
+        self
+    }
+    #[must_use]
+    pub fn on_close<F: Fn(NodeId) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_close = Some(Arc::new(f));
+        self
+    }
+    #[must_use]
+    pub fn svg(mut self, source: impl Into<String>) -> Self {
+        self.svg = Some(source.into());
+        self
+    }
+    #[must_use]
+    pub const fn progress_value(mut self, value: f32, max: f32) -> Self {
+        self.progress_value = Some(value);
+        self.progress_max = if max > 0.0 && max.is_finite() {
+            max
+        } else {
+            1.0
+        };
+        self
     }
 }
 
@@ -75,6 +195,10 @@ pub fn input() -> Node {
     node
 }
 #[must_use]
+pub fn textarea() -> Node {
+    input().tag("textarea").multiline(true)
+}
+#[must_use]
 pub fn scroll_view() -> Node {
     Node::new_with_role(NodeKind::ScrollView, Role::ScrollView)
 }
@@ -85,4 +209,32 @@ pub fn img(image: Arc<RgbaImage>) -> Node {
 #[must_use]
 pub fn icon(glyph: impl Into<String>) -> Node {
     text(glyph).tag("i")
+}
+#[must_use]
+pub fn svg(source: impl Into<String>) -> Node {
+    element("svg").svg(source)
+}
+#[must_use]
+pub fn checkbox(checked: bool) -> Node {
+    let mut node = Node::new_with_role(NodeKind::Checkbox, Role::CheckBox);
+    node.tag = Some("input".to_owned());
+    node.attrs.insert("type".to_owned(), "checkbox".to_owned());
+    node.checked = Some(checked);
+    node.tab_index = Some(0);
+    node
+}
+#[must_use]
+pub fn radio(checked: bool) -> Node {
+    let mut node = Node::new_with_role(NodeKind::Radio, Role::Radio);
+    node.tag = Some("input".to_owned());
+    node.attrs.insert("type".to_owned(), "radio".to_owned());
+    node.checked = Some(checked);
+    node.tab_index = Some(0);
+    node
+}
+#[must_use]
+pub fn progress(value: f32, max: f32) -> Node {
+    let mut node = Node::new_with_role(NodeKind::Progress, Role::ProgressIndicator);
+    node.tag = Some("progress".to_owned());
+    node.progress_value(value, max)
 }

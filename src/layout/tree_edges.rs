@@ -5,9 +5,39 @@ use std::collections::{HashMap, HashSet};
 use taffy::prelude::*;
 
 use crate::error::{Result, RsswindError};
-use crate::ir::NodeId;
+use crate::ir::{DisplayMode, NodeId};
 use crate::layout::style_convert::{sanitize_zoom, to_taffy_style};
-use crate::layout::tree_types::{TreeEntry, map_taffy_error};
+use crate::layout::tree_types::TreeEntry;
+
+pub(crate) fn make_leaf_entry(
+    taffy: &mut TaffyTree<NodeId>,
+    id: NodeId,
+    style: crate::ir::ComputedStyle,
+    text: Option<String>,
+    image: Option<std::sync::Arc<crate::ir::RgbaImage>>,
+) -> Result<TreeEntry> {
+    let zoom = sanitize_zoom(style.zoom);
+    let taffy_id = taffy
+        .new_leaf_with_context(to_taffy_style(&style, zoom), id)
+        .map_err(|err| map_taffy_error(&err))?;
+    Ok(TreeEntry {
+        taffy_id,
+        parent: None,
+        children: Vec::new(),
+        style,
+        text,
+        image,
+        effective_zoom: zoom,
+        dirty: true,
+        last_bounds: crate::ir::Rect::ZERO,
+    })
+}
+
+pub(crate) fn map_taffy_error(err: &taffy::TaffyError) -> RsswindError {
+    RsswindError::Layout {
+        message: err.to_string(),
+    }
+}
 
 pub(super) fn propagate_zoom(
     taffy: &mut TaffyTree<NodeId>,
@@ -105,6 +135,11 @@ pub(super) fn detach_from_parent(
     Ok(())
 }
 
+pub(super) fn dedup_children(children: &[NodeId]) -> Vec<NodeId> {
+    let mut seen = HashSet::with_capacity(children.len());
+    children.iter().copied().filter(|id| seen.insert(*id)).collect()
+}
+
 pub(super) fn break_ancestor_cycle_for_children(
     taffy: &mut TaffyTree<NodeId>,
     entries: &mut HashMap<NodeId, TreeEntry>,
@@ -135,28 +170,75 @@ pub(super) fn break_ancestor_cycle_for_children(
 
 pub(super) fn resolve_taffy_children(
     entries: &HashMap<NodeId, TreeEntry>,
+    parent_display: DisplayMode,
     children: &[NodeId],
 ) -> Result<Vec<taffy::NodeId>> {
-    children
-        .iter()
-        .map(|cid| {
-            entries.get(cid).map(|e| e.taffy_id).ok_or_else(|| RsswindError::Layout {
-                message: format!("unknown node id {}", cid.0),
-            })
-        })
-        .collect()
+    let mut resolved: Vec<(i32, usize, taffy::NodeId)> = Vec::new();
+    let mut dom_idx = 0_usize;
+    collect_taffy_children(entries, children, &mut dom_idx, &mut resolved)?;
+    if matches!(parent_display, DisplayMode::Flex | DisplayMode::Grid) {
+        resolved.sort_by_key(|&(ord, idx, _)| (ord, idx));
+    }
+    Ok(resolved.into_iter().map(|(_, _, tid)| tid).collect())
+}
+
+fn collect_taffy_children(
+    entries: &HashMap<NodeId, TreeEntry>,
+    children: &[NodeId],
+    dom_idx: &mut usize,
+    out: &mut Vec<(i32, usize, taffy::NodeId)>,
+) -> Result<()> {
+    for cid in children {
+        let entry = entries.get(cid).ok_or_else(|| RsswindError::Layout {
+            message: format!("unknown node id {}", cid.0),
+        })?;
+        // Flatten `display: contents` so its children participate directly in the parent container.
+        if entry.style.display == DisplayMode::Contents {
+            collect_taffy_children(entries, &entry.children, dom_idx, out)?;
+        } else {
+            out.push((entry.style.order, *dom_idx, entry.taffy_id));
+            *dom_idx = dom_idx.saturating_add(1);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn sync_parent_child_order(
+    taffy: &mut TaffyTree<NodeId>,
+    entries: &HashMap<NodeId, TreeEntry>,
+    child_id: NodeId,
+) -> Result<()> {
+    let mut cursor = entries.get(&child_id).and_then(|e| e.parent);
+    while let Some(parent_id) = cursor {
+        let Some(parent) = entries.get(&parent_id) else {
+            return Ok(());
+        };
+        if parent.style.display == DisplayMode::Contents {
+            cursor = parent.parent;
+            continue;
+        }
+        if !matches!(parent.style.display, DisplayMode::Flex | DisplayMode::Grid) {
+            return Ok(());
+        }
+        let ordered = resolve_taffy_children(entries, parent.style.display, &parent.children)?;
+        return taffy
+            .set_children(parent.taffy_id, &ordered)
+            .map_err(|err| map_taffy_error(&err));
+    }
+    Ok(())
 }
 
 pub(super) fn attach_children(
     taffy: &mut TaffyTree<NodeId>,
     entries: &mut HashMap<NodeId, TreeEntry>,
     parent_id: NodeId,
+    parent_display: DisplayMode,
     children: &[NodeId],
 ) -> Result<Vec<taffy::NodeId>> {
     for &cid in children {
         detach_from_parent(taffy, entries, cid, Some(parent_id))?;
     }
-    let taffy_children = resolve_taffy_children(entries, children)?;
+    let taffy_children = resolve_taffy_children(entries, parent_display, children)?;
     for &cid in children {
         if let Some(child) = entries.get_mut(&cid) {
             child.parent = Some(parent_id);

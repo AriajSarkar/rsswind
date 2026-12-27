@@ -1,52 +1,86 @@
 //! Pure-Rust Tailwind CSS v4.3.5 stylesheet, color, cascade, and declaration engine.
-//!
-//! Backed by `cssparser 0.38.0` for syntax validation and rule blocks while preserving
-//! modern CSS Color 4 (`oklch()`, `oklab()`, `color(display-p3 ...)`, `color-mix()`),
-//! `@theme`, `@layer`, `@media`, `@container`, `@custom-variant`, `@property`, `@keyframes`,
-//! and `@starting-style` semantics.
+//! Backed by `cssparser 0.38.0` for syntax validation and CSS Color 4 / `@theme` / `@layer` /
+//! `@media` / `@container` / `@custom-variant` / `@property` / `@keyframes` / `@starting-style`.
 
+mod build;
 mod cascade;
 mod cascade_apply;
+mod cascade_pseudo;
 mod color;
+mod color_mix_extra;
+mod color_names;
 mod color_parse;
+mod color_relative;
 mod effects_parse;
 mod gradient_parse;
+mod import_loader;
 mod media;
 mod media_eval;
 mod palette;
 mod palette_data;
+mod palette_data_extra;
 mod parser;
 mod parser_items;
 mod rule_index;
 mod selector;
+mod selector_pseudo;
 mod selector_scan;
 mod selector_spec;
 #[cfg(test)]
+#[path = "test/core.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "test/cow.rs"]
 mod tests_cow;
 #[cfg(test)]
+#[path = "test/parity.rs"]
 mod tests_parity;
 #[cfg(test)]
+#[path = "test/phase2.rs"]
+mod tests_phase2;
+#[cfg(test)]
+#[path = "test/phase5.rs"]
+mod tests_phase5;
+#[cfg(test)]
+#[path = "test/phase6.rs"]
+mod tests_phase6;
+#[cfg(test)]
+#[path = "test/phase7.rs"]
+mod tests_phase7;
+#[cfg(test)]
+#[path = "test/phase8.rs"]
+mod tests_phase8;
+#[cfg(test)]
+#[path = "test/round3.rs"]
 mod tests_round3;
 mod theme_sheet;
 mod tw_expand;
+mod tw_expand_anim;
+mod tw_expand_box;
 mod tw_expand_color;
+mod tw_expand_fx;
 mod tw_expand_layout;
+mod tw_expand_phase8;
+mod tw_expand_space;
 #[cfg(test)]
+#[path = "test/tw_expand.rs"]
 mod tw_expand_tests;
+mod tw_expand_variants;
 mod tw_expand_visual;
 mod tw_map;
+mod tw_map_anim;
 mod tw_map_box;
+mod tw_map_edge;
+mod tw_map_ext;
+mod tw_map_flex;
 mod tw_map_layout;
 mod tw_map_misc;
+mod tw_map_phase8;
+mod tw_map_scroll;
+mod tw_map_text;
 mod units;
 
-use cssparser::{Parser, StyleSheetParser};
-
-use crate::error::Result;
-use parser::{TopLevelItem, TopLevelParser, map_parse_error};
-
+pub use self::build::parse_stylesheet;
 pub use self::cascade::{
     CascadeRule, CascadeWinner, ResolvedStyle, ResolvedStyleCow, apply_inline_declarations,
     apply_inline_declarations_cow, resolve_node_style, resolve_node_style_cow,
@@ -62,9 +96,10 @@ pub use self::effects_parse::{
     parse_transform,
 };
 pub use self::gradient_parse::{parse_gradient, parse_mask};
+pub use self::import_loader::parse_stylesheet_file;
 pub use self::media::{
     ContainerQuery, ContainerScope, CustomVariant, MediaEnv, PointerKind, expand_custom_variant,
-    matches_container, matches_container_in, matches_media,
+    matches_container, matches_container_in, matches_media, matches_supports,
 };
 pub use self::palette::{build_theme_map, default_theme_tokens, palette_color, resolve_vars};
 pub use self::rule_index::RuleIndex;
@@ -78,6 +113,7 @@ pub use self::tw_map::{apply_declaration, apply_tw_ring};
 pub use self::units::{
     UnitContext, parse_angle_deg, parse_length, parse_length_or_pct, parse_number, parse_time_ms,
 };
+use crate::error::Result;
 
 /// A single CSS declaration (`property: value [!important]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,9 +169,20 @@ pub struct Stylesheet {
     pub custom_variants: Vec<CustomVariant>,
     pub properties: Vec<PropertyRule>,
     pub keyframes: Vec<KeyframesRule>,
+    /// Canonical file paths loaded via [`parse_stylesheet_file`] / [`Stylesheet::from_file`].
+    pub sources: Vec<std::path::PathBuf>,
 }
 
 impl Stylesheet {
+    /// Parses a `.css` file from disk, resolving relative `@import` directives recursively.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::RsswindError::CssParse`] if reading, `@import` resolution, or parsing fails.
+    pub fn from_file(path: impl AsRef<std::path::Path>) -> Result<Self> {
+        parse_stylesheet_file(path)
+    }
+
     /// Returns the last declared value for a `@theme` custom property token.
     #[must_use]
     pub fn theme_token(&self, name: &str) -> Option<&str> {
@@ -145,114 +192,5 @@ impl Stylesheet {
             .flat_map(|theme| theme.tokens.iter().rev())
             .find(|decl| decl.property == name)
             .map(|decl| decl.value.as_str())
-    }
-}
-
-/// Parses a CSS stylesheet string into typed `@layer`, `@theme`, `@media`, `@container`,
-/// `@custom-variant`, `@property`, `@keyframes`, `@starting-style`, and rule structures.
-///
-/// # Errors
-///
-/// Returns [`crate::RsswindError::CssParse`] when syntax validation fails.
-///
-/// # Examples
-///
-/// ```
-/// use rsswind::css::parse_stylesheet;
-///
-/// let css = "@theme { --color-accent: oklch(0.65 0.24 250); } .card { padding: 12px; }";
-/// let sheet = parse_stylesheet(css)?;
-/// assert_eq!(sheet.theme_token("--color-accent"), Some("oklch(0.65 0.24 250)"));
-/// assert_eq!(sheet.rules.len(), 1);
-/// # Ok::<(), rsswind::RsswindError>(())
-/// ```
-pub fn parse_stylesheet(input: &str) -> Result<Stylesheet> {
-    let mut parser = Parser::new(input);
-    let mut sheet = Stylesheet::default();
-    let mut top_parser = TopLevelParser;
-    let ctx = FlattenCtx::default();
-
-    for item in StyleSheetParser::new(&mut parser, &mut top_parser) {
-        match item {
-            Ok(parsed) => apply_top_level_item(&mut sheet, parsed, &ctx),
-            Err((err, _slice, location)) => return Err(map_parse_error(err, location)),
-        }
-    }
-
-    Ok(sheet)
-}
-
-#[derive(Clone, Default)]
-struct FlattenCtx {
-    layer: Option<String>,
-    media: Vec<String>,
-    containers: Vec<ContainerQuery>,
-    starting_style: bool,
-}
-
-fn apply_top_level_item(sheet: &mut Stylesheet, item: TopLevelItem, ctx: &FlattenCtx) {
-    match item {
-        TopLevelItem::Layer {
-            names,
-            body,
-        } => {
-            for name in &names {
-                if !sheet.layers.iter().any(|existing| existing == name) {
-                    sheet.layers.push(name.clone());
-                }
-            }
-            let mut next = ctx.clone();
-            next.layer = names.last().cloned();
-            for nested in body {
-                apply_top_level_item(sheet, nested, &next);
-            }
-        }
-        TopLevelItem::Media {
-            query,
-            body,
-        } => {
-            let mut next = ctx.clone();
-            next.media.push(query);
-            for nested in body {
-                apply_top_level_item(sheet, nested, &next);
-            }
-        }
-        TopLevelItem::Container {
-            query,
-            body,
-        } => {
-            let mut next = ctx.clone();
-            next.containers.push(query);
-            for nested in body {
-                apply_top_level_item(sheet, nested, &next);
-            }
-        }
-        TopLevelItem::StartingStyle {
-            body,
-        } => {
-            let mut next = ctx.clone();
-            next.starting_style = true;
-            for nested in body {
-                apply_top_level_item(sheet, nested, &next);
-            }
-        }
-        TopLevelItem::Theme(theme) => sheet.themes.push(theme),
-        TopLevelItem::CustomVariant(v) => sheet.custom_variants.push(v),
-        TopLevelItem::Property(p) => sheet.properties.push(p),
-        TopLevelItem::Keyframes(k) => sheet.keyframes.push(k),
-        TopLevelItem::Rule(rule) => {
-            let order = sheet.cascade_rules.len();
-            sheet.cascade_rules.push(CascadeRule {
-                selector: rule.selector.clone(),
-                declarations: rule.declarations.clone(),
-                layer: ctx.layer.clone(),
-                media: ctx.media.clone(),
-                containers: ctx.containers.clone(),
-                starting_style: ctx.starting_style,
-                source_order: order,
-            });
-            sheet.rules.push(rule);
-        }
-        TopLevelItem::Ignored => {}
     }
 }

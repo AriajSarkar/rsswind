@@ -7,6 +7,7 @@ use crate::ir::{ComputedStyle, Diagnostic};
 
 use super::Stylesheet;
 use super::cascade_apply::{apply_inline_decls_cow, apply_winner_set_cow, collect_winners};
+use super::cascade_pseudo::apply_pseudo_element_rules;
 use super::media::{ContainerQuery, ContainerScope, MediaEnv};
 use super::palette::build_theme_map;
 use super::rule_index::RuleIndex;
@@ -20,6 +21,7 @@ pub struct CascadeRule {
     pub declarations: Vec<super::Declaration>,
     pub layer: Option<String>,
     pub media: Vec<String>,
+    pub supports: Vec<String>,
     pub containers: Vec<ContainerQuery>,
     pub starting_style: bool,
     pub source_order: usize,
@@ -68,7 +70,6 @@ pub fn resolve_node_style(
 ) -> ResolvedStyle {
     resolve_node_style_with_vars(sheet, elem, parent, None, env)
 }
-
 /// Resolves `elem`'s final [`ComputedStyle`], inheriting `parent_vars` custom properties.
 #[must_use]
 pub fn resolve_node_style_with_vars(
@@ -101,7 +102,6 @@ pub fn resolve_node_style_with_vars(
         starting_style: res.starting_style,
     }
 }
-
 /// Fast indexed variant of [`resolve_node_style_with_vars`] using a pre-built [`RuleIndex`].
 #[must_use]
 pub fn resolve_node_style_indexed(
@@ -135,7 +135,6 @@ pub fn resolve_node_style_indexed(
         starting_style: res.starting_style,
     }
 }
-
 /// Copy-on-write indexed style resolution sharing `parent_vars` via [`Arc`] and reusing
 /// `candidate_buf` across sibling/descendant nodes without allocating winner metadata.
 #[must_use]
@@ -159,7 +158,6 @@ pub fn resolve_node_style_cow(
         candidate_buf,
     )
 }
-
 /// Copy-on-write indexed style resolution evaluating `@container` rules against `containers`.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
@@ -219,6 +217,16 @@ fn resolve_impl(
         &winners_normal,
         elem,
         env,
+    );
+    apply_pseudo_element_rules(
+        sheet,
+        index,
+        candidate_buf,
+        elem,
+        env,
+        containers,
+        &vars,
+        &mut style,
     );
 
     let starting_winners =

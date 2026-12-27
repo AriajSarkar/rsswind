@@ -101,9 +101,20 @@ enum Bucket {
 
 fn selector_is_interactive(selector: &str) -> bool {
     let lower = selector.to_ascii_lowercase();
-    [":hover", ":active", ":focus", ":focus-visible", ":checked"]
-        .iter()
-        .any(|pseudo| lower.contains(pseudo))
+    [
+        ":hover",
+        ":active",
+        ":focus",
+        ":focus-visible",
+        ":focus-within",
+        ":checked",
+        ":open",
+        ":required",
+        ":invalid",
+        ":read-only",
+    ]
+    .iter()
+    .any(|pseudo| lower.contains(pseudo))
 }
 
 fn subject_bucket(selector_list: &str, variants: &[CustomVariant]) -> Bucket {

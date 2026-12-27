@@ -1,9 +1,10 @@
 //! Backdrop-filter readback, rounded clipping, alpha masking, and opacity layer compositing.
 
-use crate::ir::{Color, CornerRadii, MaskSpec, Rect};
+use crate::ir::{Color, CornerRadii, MaskMode, MaskSpec, Rect};
 
 use super::border::{intersect_pixel_bounds, rounded_rect_coverage};
-use super::color_math::{HueArc, blend_pixel_linear, sample_gradient};
+use super::color_math::blend_pixel_linear;
+use super::mask::{MaskGeometry, evaluate_mask_factor_ex};
 
 pub use super::blur::{gaussian_blur_alpha, gaussian_blur_rgba};
 
@@ -77,27 +78,59 @@ pub fn apply_backdrop_blur(
     }
 }
 
-/// Evaluates alpha attenuation (`0.0..=1.0`) for Tailwind v4.1 `mask-*` specifications.
+/// Evaluates mask attenuation (`0.0..=1.0`) for Tailwind v4.1 `mask-*` specifications using
+/// [`MaskMode::Alpha`] (default) or WCAG Rec. 709 [`MaskMode::Luminance`].
 #[must_use]
 pub fn evaluate_mask_alpha(mask: &MaskSpec, rect: Rect, px: f32, py: f32) -> f32 {
-    let u = ((px - rect.x) / rect.width.max(1e-4)).clamp(0.0, 1.0);
-    let v = ((py - rect.y) / rect.height.max(1e-4)).clamp(0.0, 1.0);
-    match mask {
-        MaskSpec::None => 1.0,
-        MaskSpec::LinearGradient(g) | MaskSpec::RadialGradient(g) | MaskSpec::ConicGradient(g) => {
-            sample_gradient(g, u, v, HueArc::Shorter).a.clamp(0.0, 1.0)
-        }
-        MaskSpec::RoundedRect(radii) => rounded_rect_coverage(px, py, rect, *radii),
-    }
+    evaluate_mask_factor(mask, MaskMode::Alpha, rect, px, py)
 }
 
-/// Multiplies a layer's RGBA8 alpha channel in place by a [`MaskSpec`].
+/// Evaluates mask attenuation (`0.0..=1.0`) respecting `mask_mode` (`Alpha` or `Luminance`).
+#[must_use]
+pub fn evaluate_mask_factor(mask: &MaskSpec, mode: MaskMode, rect: Rect, px: f32, py: f32) -> f32 {
+    evaluate_mask_factor_ex(mask, mode, rect, MaskGeometry::default(), px, py)
+}
+
+/// Multiplies a layer's RGBA8 alpha channel in place by a [`MaskSpec`] in `MaskMode::Alpha`.
 pub fn apply_mask_to_layer(
     layer: &mut [u8],
     width: u32,
     height: u32,
     mask: &MaskSpec,
     mask_rect: Rect,
+) {
+    apply_mask_to_layer_ex(
+        layer,
+        width,
+        height,
+        mask,
+        MaskMode::Alpha,
+        mask_rect,
+        MaskGeometry::default(),
+    );
+}
+
+/// Multiplies a layer's RGBA8 alpha channel in place by a [`MaskSpec`] using `mode`.
+pub fn apply_mask_to_layer_with_mode(
+    layer: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &MaskSpec,
+    mode: MaskMode,
+    mask_rect: Rect,
+) {
+    apply_mask_to_layer_ex(layer, width, height, mask, mode, mask_rect, MaskGeometry::default());
+}
+
+/// Multiplies a layer's RGBA8 alpha channel in place honoring `mode` and [`MaskGeometry`].
+pub fn apply_mask_to_layer_ex(
+    layer: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &MaskSpec,
+    mode: MaskMode,
+    mask_rect: Rect,
+    geom: MaskGeometry,
 ) {
     if matches!(mask, MaskSpec::None) {
         return;
@@ -110,7 +143,7 @@ pub fn apply_mask_to_layer(
             let cx = px as f32 + 0.5;
             let idx = ((py * width + px) * 4 + 3) as usize;
             if let Some(alpha) = layer.get_mut(idx) {
-                let factor = evaluate_mask_alpha(mask, mask_rect, cx, cy);
+                let factor = evaluate_mask_factor_ex(mask, mode, mask_rect, geom, cx, cy);
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 {
                     *alpha = (f32::from(*alpha) * factor + 0.5).clamp(0.0, 255.0) as u8;

@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::ir::{BoxShadow, Color, DropShadow, TextShadow, Transform2D};
+use crate::ir::{BoxShadow, Color, DropShadow, FilterOps, TextShadow, Transform2D};
 
 use super::color::parse_color_with_vars;
 use super::color_parse::{split_fn_call, split_top_level_commas};
+use super::tw_map_ext::apply_filter_fn;
 use super::units::{UnitContext, parse_angle_deg, parse_length, parse_number};
 
 /// Parses CSS `box-shadow` list.
@@ -70,7 +71,8 @@ pub fn parse_text_shadows(
     Some(out)
 }
 
-/// Parses CSS `filter` functions (`blur()`, `drop-shadow()`).
+/// Parses CSS `filter` functions (`blur`, `drop-shadow`, `brightness`, `contrast`, `grayscale`,
+/// `saturate`, `invert`, `sepia`, `hue-rotate`).
 #[must_use]
 pub fn parse_filter(
     input: &str,
@@ -78,19 +80,25 @@ pub fn parse_filter(
     vars: &BTreeMap<String, String>,
     ctx: UnitContext,
 ) -> (f32, Vec<DropShadow>, bool) {
+    let (blur, drops, _ops, ok) = parse_filter_full(input, current, vars, ctx);
+    (blur, drops, ok)
+}
+
+pub(super) fn parse_filter_full(
+    input: &str,
+    current: Color,
+    vars: &BTreeMap<String, String>,
+    ctx: UnitContext,
+) -> (f32, Vec<DropShadow>, FilterOps, bool) {
     let trimmed = input.trim();
     if trimmed.eq_ignore_ascii_case("none") {
-        return (0.0, Vec::new(), true);
+        return (0.0, Vec::new(), FilterOps::default(), true);
     }
-    let (mut blur, mut drops, mut ok) = (0.0_f32, Vec::new(), true);
+    let (mut ops, mut drops, mut ok) = (FilterOps::default(), Vec::new(), true);
     for tok in split_top_level_ws(trimmed) {
         if let Some((name, args)) = split_fn_call(tok) {
-            match name.to_ascii_lowercase().as_str() {
-                "blur" => match parse_length(args, ctx) {
-                    Some(r) => blur = r.max(0.0),
-                    None => ok = false,
-                },
-                "drop-shadow" => match parse_shadow_tuple(args, Color::BLACK, vars, ctx) {
+            if name.eq_ignore_ascii_case("drop-shadow") {
+                match parse_shadow_tuple(args, Color::BLACK, vars, ctx) {
                     Some((lens, color)) => drops.push(DropShadow {
                         offset_x: lens[0],
                         offset_y: lens[1],
@@ -98,15 +106,16 @@ pub fn parse_filter(
                         color,
                     }),
                     None => ok = false,
-                },
-                _ => ok = false,
+                }
+            } else if !apply_filter_fn(&mut ops, name, args, ctx) {
+                ok = false;
             }
         } else {
             let _ = current;
             ok = false;
         }
     }
-    (blur, drops, ok)
+    (ops.blur, drops, ops, ok)
 }
 
 fn parse_shadow_tuple(
@@ -126,16 +135,13 @@ fn parse_shadow_tuple(
     (2..=3).contains(&lens.len()).then_some((lens, color))
 }
 
-/// Parses CSS `backdrop-filter: blur(...)`.
+/// Parses CSS `backdrop-filter` functions and returns the resolved blur radius.
+///
+/// Supports full `FilterOps` pipelines (e.g. `saturate(1.2) blur(12px)`); use
+/// `tw_map_ext::parse_filter_ops` when all color-matrix terms are needed.
 #[must_use]
 pub fn parse_backdrop_blur(input: &str, ctx: UnitContext) -> Option<f32> {
-    let trimmed = input.trim();
-    if trimmed.eq_ignore_ascii_case("none") {
-        return Some(0.0);
-    }
-    let (name, args) = split_fn_call(trimmed)?;
-    name.eq_ignore_ascii_case("blur")
-        .then(|| parse_length(args, ctx).map(|v| v.max(0.0)))?
+    super::tw_map_ext::parse_filter_ops(input, ctx).map(|ops| ops.blur)
 }
 
 /// Parses CSS `transform` (`translate`, `translateX`, `translateY`, `scale`, `rotate`).
@@ -150,7 +156,7 @@ pub fn parse_transform(input: &str, ctx: UnitContext) -> Option<Transform2D> {
         let (name, args) = split_fn_call(tok)?;
         let parts = split_top_level_commas(args);
         match name.to_ascii_lowercase().as_str() {
-            "translate" | "translate3d" => {
+            "translate3d" => {
                 let (dx, dxp) = parse_translate_arg(parts.first()?, ctx)?;
                 tf.translate_x += dx;
                 tf.translate_x_pct += dxp;
@@ -159,6 +165,31 @@ pub fn parse_transform(input: &str, ctx: UnitContext) -> Option<Transform2D> {
                     tf.translate_y += dy;
                     tf.translate_y_pct += dyp;
                 }
+                if let Some(z) = parts.get(2) {
+                    tf.translate_z += parse_length(z, ctx)?;
+                }
+            }
+            "translate" => {
+                let (dx, dxp) = parse_translate_arg(parts.first()?, ctx)?;
+                tf.translate_x += dx;
+                tf.translate_x_pct += dxp;
+                if let Some(y) = parts.get(1) {
+                    let (dy, dyp) = parse_translate_arg(y, ctx)?;
+                    tf.translate_y += dy;
+                    tf.translate_y_pct += dyp;
+                }
+            }
+            "translatez" => tf.translate_z += parse_length(parts.first()?, ctx)?,
+            "perspective" => tf.perspective_px = parse_length(parts.first()?, ctx)?.max(0.0),
+            "rotatex" => tf.rotate_x_deg += parse_angle_deg(parts.first()?)?,
+            "rotatey" => tf.rotate_y_deg += parse_angle_deg(parts.first()?)?,
+            "scalez" => tf.scale_z *= parse_number(parts.first()?)?,
+            "matrix3d" if parts.len() == 16 => {
+                let mut m = [0.0_f32; 16];
+                for (dst, s) in m.iter_mut().zip(parts.iter()) {
+                    *dst = parse_number(s)?;
+                }
+                tf.matrix3d = Some(m);
             }
             "translatex" => {
                 let (dx, dxp) = parse_translate_arg(parts.first()?, ctx)?;
@@ -178,7 +209,15 @@ pub fn parse_transform(input: &str, ctx: UnitContext) -> Option<Transform2D> {
             }
             "scalex" => tf.scale_x *= parse_number(parts.first()?)?,
             "scaley" => tf.scale_y *= parse_number(parts.first()?)?,
-            "rotate" => tf.rotate_deg += parse_angle_deg(parts.first()?)?,
+            "rotate" | "rotatez" => tf.rotate_deg += parse_angle_deg(parts.first()?)?,
+            "skewx" => tf.skew_x_deg += parse_angle_deg(parts.first()?)?,
+            "skewy" => tf.skew_y_deg += parse_angle_deg(parts.first()?)?,
+            "skew" => {
+                tf.skew_x_deg += parse_angle_deg(parts.first()?)?;
+                if let Some(y) = parts.get(1) {
+                    tf.skew_y_deg += parse_angle_deg(y)?;
+                }
+            }
             _ => return None,
         }
     }

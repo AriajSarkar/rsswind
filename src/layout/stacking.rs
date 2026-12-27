@@ -2,13 +2,27 @@
 
 use std::collections::HashMap;
 
-use crate::ir::{ComputedStyle, DisplayMode, NodeId, PositionMode, ResolvedNode, StackingItem};
+use crate::ir::{
+    BlendMode, ComputedStyle, DisplayMode, MaskSpec, NodeId, PositionMode, ResolvedNode,
+    StackingItem,
+};
 
-/// Returns `true` if `style` establishes a new CSS stacking context.
+/// Returns `true` if `style` establishes a new CSS stacking context (assuming a positioned or
+/// flex/grid item context for `z-index`).
 #[must_use]
 pub fn creates_stacking_context(style: &ComputedStyle) -> bool {
-    style.z_index.is_some()
-        || style.opacity < 1.0
+    creates_stacking_context_in(style, true)
+}
+
+pub(crate) fn creates_stacking_context_in(style: &ComputedStyle, z_index_applies: bool) -> bool {
+    (z_index_applies && style.z_index.is_some())
+        || style.opacity < 0.999
+        || style.blur > 0.05
+        || !style.filters.is_identity()
+        || !style.backdrop_filters.is_identity()
+        || style.mix_blend_mode != BlendMode::Normal
+        || !matches!(style.mask, MaskSpec::None)
+        || !style.drop_shadows.is_empty()
         || !style.transform.is_identity()
         || style.backdrop_blur > 0.0
         || style.isolate
@@ -49,6 +63,23 @@ struct ContextBuckets {
     positive_z: Vec<(i32, usize, usize)>,
 }
 
+fn ordered_children(
+    nodes: &[ResolvedNode],
+    index_map: &HashMap<NodeId, usize>,
+    parent: &ResolvedNode,
+) -> Vec<usize> {
+    let mut child_indices: Vec<(usize, usize)> = parent
+        .children
+        .iter()
+        .enumerate()
+        .filter_map(|(dom_i, cid)| index_map.get(cid).map(|&cidx| (dom_i, cidx)))
+        .collect();
+    if matches!(parent.style.display, DisplayMode::Flex | DisplayMode::Grid) {
+        child_indices.sort_by_key(|&(dom_i, cidx)| (nodes[cidx].style.order, dom_i));
+    }
+    child_indices.into_iter().map(|(_, cidx)| cidx).collect()
+}
+
 fn emit_context(
     nodes: &[ResolvedNode],
     index_map: &HashMap<NodeId, usize>,
@@ -60,15 +91,23 @@ fn emit_context(
     if root.style.display == DisplayMode::None {
         return;
     }
-
-    push_item(root, creates_stacking_context(&root.style), out, paint_order);
+    if root.style.display != DisplayMode::Contents {
+        push_item(root, creates_stacking_context_in(&root.style, true), out, paint_order);
+    }
 
     let mut buckets = ContextBuckets::default();
     let mut seq = 0usize;
-    for child_id in &root.children {
-        if let Some(&child_idx) = index_map.get(child_id) {
-            collect_descendant(nodes, index_map, child_idx, false, &mut buckets, &mut seq);
-        }
+    let root_is_flex_grid = matches!(root.style.display, DisplayMode::Flex | DisplayMode::Grid);
+    for child_idx in ordered_children(nodes, index_map, root) {
+        collect_descendant(
+            nodes,
+            index_map,
+            child_idx,
+            false,
+            root_is_flex_grid,
+            &mut buckets,
+            &mut seq,
+        );
     }
 
     buckets.negative_z.sort_by_key(|&(z, order, _)| (z, order));
@@ -104,10 +143,9 @@ fn emit_non_context_positioned(
         return;
     }
     push_item(node, false, out, paint_order);
-    for child_id in &node.children {
-        if let Some(&child_idx) = index_map.get(child_id) {
-            emit_static_descendants(nodes, index_map, child_idx, out, paint_order);
-        }
+    let parent_fg = matches!(node.style.display, DisplayMode::Flex | DisplayMode::Grid);
+    for child_idx in ordered_children(nodes, index_map, node) {
+        emit_static_descendants(nodes, index_map, child_idx, parent_fg, out, paint_order);
     }
 }
 
@@ -115,21 +153,22 @@ fn emit_static_descendants(
     nodes: &[ResolvedNode],
     index_map: &HashMap<NodeId, usize>,
     idx: usize,
+    parent_is_flex_grid: bool,
     out: &mut Vec<StackingItem>,
     paint_order: &mut u32,
 ) {
     let node = &nodes[idx];
+    let z_applies = parent_is_flex_grid || node.style.position != PositionMode::Static;
     if node.style.display == DisplayMode::None
-        || creates_stacking_context(&node.style)
+        || creates_stacking_context_in(&node.style, z_applies)
         || node.style.position != PositionMode::Static
     {
         return;
     }
     push_item(node, false, out, paint_order);
-    for child_id in &node.children {
-        if let Some(&child_idx) = index_map.get(child_id) {
-            emit_static_descendants(nodes, index_map, child_idx, out, paint_order);
-        }
+    let child_fg = matches!(node.style.display, DisplayMode::Flex | DisplayMode::Grid);
+    for child_idx in ordered_children(nodes, index_map, node) {
+        emit_static_descendants(nodes, index_map, child_idx, child_fg, out, paint_order);
     }
 }
 
@@ -138,6 +177,7 @@ fn collect_descendant(
     index_map: &HashMap<NodeId, usize>,
     idx: usize,
     inside_pos: bool,
+    parent_is_flex_grid: bool,
     buckets: &mut ContextBuckets,
     seq: &mut usize,
 ) {
@@ -145,17 +185,32 @@ fn collect_descendant(
     if node.style.display == DisplayMode::None {
         return;
     }
+    if node.style.display == DisplayMode::Contents {
+        for child_idx in ordered_children(nodes, index_map, node) {
+            collect_descendant(
+                nodes,
+                index_map,
+                child_idx,
+                inside_pos,
+                parent_is_flex_grid,
+                buckets,
+                seq,
+            );
+        }
+        return;
+    }
 
     let z = node.style.z_index;
     let is_positioned = node.style.position != PositionMode::Static;
-    let is_context = creates_stacking_context(&node.style);
+    let z_applies = is_positioned || parent_is_flex_grid;
+    let is_context = creates_stacking_context_in(&node.style, z_applies);
 
     if is_context {
         let order = *seq;
         *seq = seq.saturating_add(1);
-        match z {
-            Some(zv) if zv < 0 => buckets.negative_z.push((zv, order, idx)),
-            Some(zv) if zv > 0 => buckets.positive_z.push((zv, order, idx)),
+        match (z_applies, z) {
+            (true, Some(zv)) if zv < 0 => buckets.negative_z.push((zv, order, idx)),
+            (true, Some(zv)) if zv > 0 => buckets.positive_z.push((zv, order, idx)),
             _ => buckets.positioned_or_zero.push((true, idx)),
         }
         return;
@@ -173,10 +228,9 @@ fn collect_descendant(
 
     // Per CSS 2.1 Appendix E, non-stacking positioned elements (`z-index: auto`) still propagate
     // child stacking contexts (e.g. `z-index: 50` dropdowns inside a `relative` wrapper).
-    for child_id in &node.children {
-        if let Some(&child_idx) = index_map.get(child_id) {
-            collect_descendant(nodes, index_map, child_idx, next_inside, buckets, seq);
-        }
+    let child_fg = matches!(node.style.display, DisplayMode::Flex | DisplayMode::Grid);
+    for child_idx in ordered_children(nodes, index_map, node) {
+        collect_descendant(nodes, index_map, child_idx, next_inside, child_fg, buckets, seq);
     }
 }
 

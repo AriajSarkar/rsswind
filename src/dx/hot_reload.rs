@@ -1,9 +1,12 @@
-//! Debounced CSS/token hot-reload preserving UI focus and scroll state.
+//! Debounced CSS/token hot-reload (inline or `.css` files with `@import` dependencies).
 
 use std::collections::BTreeMap;
+#[cfg(any(feature = "shell", test))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::css::{Stylesheet, parse_stylesheet};
+use crate::css::{Stylesheet, parse_stylesheet, parse_stylesheet_file};
 use crate::error::Result;
 use crate::ui::AppState;
 
@@ -34,12 +37,13 @@ impl StylesheetDiff {
 pub struct CssReloader {
     current: Stylesheet,
     last_source: String,
+    source_path: Option<PathBuf>,
     debounce: Duration,
     pending_since: Option<Instant>,
 }
 
 impl CssReloader {
-    /// Parses the initial stylesheet and initializes the debounce timer.
+    /// Parses the initial stylesheet text and initializes the debounce timer.
     ///
     /// # Errors
     ///
@@ -49,6 +53,24 @@ impl CssReloader {
         Ok(Self {
             current,
             last_source: initial_css.to_owned(),
+            source_path: None,
+            debounce,
+            pending_since: None,
+        })
+    }
+
+    /// Loads an initial `.css` file (and all recursive local `@import`s) from disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::RsswindError::CssParse`] on I/O, cycle, or syntax errors.
+    pub fn from_file(path: impl Into<PathBuf>, debounce: Duration) -> Result<Self> {
+        let target = path.into();
+        let current = parse_stylesheet_file(&target)?;
+        Ok(Self {
+            current,
+            last_source: String::new(),
+            source_path: Some(target),
             debounce,
             pending_since: None,
         })
@@ -57,6 +79,12 @@ impl CssReloader {
     #[must_use]
     pub const fn current(&self) -> &Stylesheet {
         &self.current
+    }
+
+    /// Returns resolved source file paths (root + recursive `@import` dependencies).
+    #[must_use]
+    pub fn sources(&self) -> &[PathBuf] {
+        &self.current.sources
     }
 
     #[must_use]
@@ -95,6 +123,45 @@ impl CssReloader {
         self.reload_into(new_css, app).map(Some)
     }
 
+    /// Reloads the configured `.css` file and its `@import` graph once debounce elapses.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::RsswindError::Watch`] if no source path is configured, or
+    /// [`crate::RsswindError::CssParse`] if reloading fails (previous stylesheet stays active).
+    pub fn reload_file_if_ready(
+        &mut self,
+        now: Instant,
+        app: &mut AppState,
+    ) -> Result<Option<StylesheetDiff>> {
+        if !self.ready_to_reload(now) {
+            return Ok(None);
+        }
+        self.pending_since = None;
+        self.reload_file_into(app).map(Some)
+    }
+
+    /// Immediately re-parses the backing `.css` file (plus `@import`s) and updates `app`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::RsswindError::Watch`] if constructed from inline text, or
+    /// [`crate::RsswindError::CssParse`] on I/O, cycle, or syntax errors.
+    pub fn reload_file_into(&mut self, app: &mut AppState) -> Result<StylesheetDiff> {
+        let Some(path) = self.source_path.as_deref() else {
+            return Err(crate::RsswindError::Watch {
+                message: "CssReloader has no backing file path".to_owned(),
+            });
+        };
+        let next = parse_stylesheet_file(path)?;
+        let diff = diff_stylesheets(&self.current, &next);
+        self.current = next.clone();
+        if !diff.is_empty() {
+            app.set_stylesheet(next);
+        }
+        Ok(diff)
+    }
+
     /// Immediately parses `new_css`, diffs `@theme` tokens/rules, and updates `app`.
     ///
     /// Focus, scroll offsets, and pseudo-states inside `app` are preserved.
@@ -118,7 +185,7 @@ impl CssReloader {
     }
 }
 
-fn diff_stylesheets(prev: &Stylesheet, next: &Stylesheet) -> StylesheetDiff {
+pub(super) fn diff_stylesheets(prev: &Stylesheet, next: &Stylesheet) -> StylesheetDiff {
     let prev_tokens = collect_tokens(prev);
     let next_tokens = collect_tokens(next);
     let mut added_tokens = Vec::new();
@@ -158,93 +225,9 @@ fn collect_tokens(sheet: &Stylesheet) -> BTreeMap<String, String> {
 
 /// Returns the non-empty parent directory to watch for `target` (defaulting to `.`).
 #[cfg(any(feature = "shell", test))]
-pub(crate) fn watch_parent(target: &std::path::Path) -> &std::path::Path {
+pub(crate) fn watch_parent(target: &Path) -> &Path {
     match target.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => std::path::Path::new("."),
-    }
-}
-
-/// Filesystem stylesheet watcher backed by `notify 9.0.1` under the `shell` feature.
-///
-/// Watches the target file's parent directory non-recursively so atomic editor saves
-/// (write temp file + rename) continue emitting change notifications.
-#[cfg(feature = "shell")]
-pub struct StylesheetWatcher {
-    target: std::path::PathBuf,
-    reloader: CssReloader,
-    _watcher: notify::RecommendedWatcher,
-    rx: std::sync::mpsc::Receiver<notify::Result<notify::Event>>,
-}
-
-#[cfg(feature = "shell")]
-impl StylesheetWatcher {
-    /// Starts watching `path` with the given debounce interval.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::RsswindError::Watch`] if the file cannot be read or watched, or
-    /// [`crate::RsswindError::CssParse`] if its initial contents fail parsing.
-    pub fn watch(path: impl Into<std::path::PathBuf>, debounce: Duration) -> Result<Self> {
-        use notify::{RecursiveMode, Watcher};
-
-        let target = path.into();
-        let initial =
-            std::fs::read_to_string(&target).map_err(|err| crate::RsswindError::Watch {
-                message: format!("failed to read {}: {err}", target.display()),
-            })?;
-        let reloader = CssReloader::new(&initial, debounce)?;
-        let parent = watch_parent(&target).to_path_buf();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut watcher = notify::recommended_watcher(move |event| {
-            let _ = tx.send(event);
-        })
-        .map_err(|err| crate::RsswindError::Watch {
-            message: format!("failed to create watcher: {err}"),
-        })?;
-        watcher.watch(&parent, RecursiveMode::NonRecursive).map_err(|err| {
-            crate::RsswindError::Watch {
-                message: format!("failed to watch {}: {err}", parent.display()),
-            }
-        })?;
-
-        Ok(Self {
-            target,
-            reloader,
-            _watcher: watcher,
-            rx,
-        })
-    }
-
-    /// Drains pending filesystem events and applies a debounced reload when ready.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::RsswindError::Watch`] on I/O or watcher errors, or
-    /// [`crate::RsswindError::CssParse`] if the updated file contains invalid CSS.
-    pub fn poll_reload(
-        &mut self,
-        now: Instant,
-        app: &mut AppState,
-    ) -> Result<Option<StylesheetDiff>> {
-        let target_name = self.target.file_name();
-        while let Ok(res) = self.rx.try_recv() {
-            let event = res.map_err(|err| crate::RsswindError::Watch {
-                message: format!("watcher event error: {err}"),
-            })?;
-            let matches_target =
-                event.paths.iter().any(|p| p == &self.target || p.file_name() == target_name);
-            if matches_target {
-                self.reloader.queue_change(now);
-            }
-        }
-        if !self.reloader.ready_to_reload(now) {
-            return Ok(None);
-        }
-        let css =
-            std::fs::read_to_string(&self.target).map_err(|err| crate::RsswindError::Watch {
-                message: format!("failed to reload {}: {err}", self.target.display()),
-            })?;
-        self.reloader.apply_if_ready(now, &css, app)
+        _ => Path::new("."),
     }
 }

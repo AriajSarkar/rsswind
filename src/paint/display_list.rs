@@ -4,14 +4,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::ir::{
-    Borders, BoxShadow, Color, CornerRadii, DropShadow, Gradient, MaskSpec, NodeId, ObjectFit,
-    Outline, Rect, ResolvedNode, RgbaImage, ScrollbarStyle, StackingItem, TextAaMode, TextStyle,
-    Transform2D,
+    BgAttachment, BgRepeat, BgSize, BlendMode, Borders, BoxShadow, Color, CornerRadii, DropShadow,
+    FilterOps, Gradient, MaskComposite, MaskMode, MaskSpec, NodeId, ObjectFit, Outline, Rect,
+    ResolvedNode, RgbaImage, RingSpec as IrRingSpec, ScrollbarStyle, StackingItem, TextAaMode,
+    TextStyle, Transform2D,
 };
 
 use super::color_math::HueArc;
-use super::display_list_geom::is_command_visible_in;
-use super::display_list_stack::{emit_context_subtree, emit_single_node};
+use super::display_list_cull::is_command_visible_in;
+use super::display_list_stack::{ScrollbarStates, emit_context_subtree, emit_single_node};
+use super::scrollbar::ScrollbarAxis;
 
 /// Backend-agnostic draw command emitted from a resolved CSS stacking tree.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +23,7 @@ pub enum DrawCommand {
         rect: Rect,
         radii: CornerRadii,
         blur_radius: f32,
+        filters: FilterOps,
         clip: Option<Rect>,
     },
     BoxShadow {
@@ -40,6 +43,30 @@ pub enum DrawCommand {
         radii: CornerRadii,
         gradient: Gradient,
         arc: HueArc,
+        blend_mode: BlendMode,
+        clip: Option<Rect>,
+    },
+    BackgroundImage {
+        rect: Rect,
+        radii: CornerRadii,
+        origin_rect: Rect,
+        image: Arc<RgbaImage>,
+        size: BgSize,
+        position: [f32; 2],
+        repeat: BgRepeat,
+        attachment: BgAttachment,
+        blend_mode: BlendMode,
+        clip: Option<Rect>,
+    },
+    TextBgClip {
+        rect: Rect,
+        radii: CornerRadii,
+        color: Color,
+        gradients: Vec<Gradient>,
+        text_bounds: Rect,
+        text: String,
+        style: TextStyle,
+        text_indent: f32,
         clip: Option<Rect>,
     },
     Border {
@@ -54,11 +81,18 @@ pub enum DrawCommand {
         outline: Outline,
         clip: Option<Rect>,
     },
+    Ring {
+        rect: Rect,
+        radii: CornerRadii,
+        ring: IrRingSpec,
+        clip: Option<Rect>,
+    },
     TextRun {
         bounds: Rect,
         text: String,
         style: TextStyle,
         aa_mode: TextAaMode,
+        text_indent: f32,
         clip: Option<Rect>,
     },
     Image {
@@ -66,6 +100,7 @@ pub enum DrawCommand {
         radii: CornerRadii,
         image: Arc<RgbaImage>,
         object_fit: ObjectFit,
+        object_position: [f32; 2],
         clip: Option<Rect>,
     },
     OverlayScrollbar {
@@ -74,13 +109,32 @@ pub enum DrawCommand {
         scroll_y: f32,
         style: ScrollbarStyle,
         hovered: bool,
+        active: bool,
+        reserve_corner: f32,
+        clip: Option<Rect>,
+    },
+    OverlayScrollbarH {
+        viewport: Rect,
+        content_width: f32,
+        scroll_x: f32,
+        style: ScrollbarStyle,
+        hovered: bool,
+        active: bool,
+        reserve_corner: f32,
         clip: Option<Rect>,
     },
     BeginLayer {
         opacity: f32,
         blur_radius: f32,
+        filters: FilterOps,
+        blend_mode: BlendMode,
         mask: MaskSpec,
+        mask_mode: MaskMode,
         mask_rect: Rect,
+        mask_size: BgSize,
+        mask_position: [f32; 2],
+        mask_repeat: BgRepeat,
+        mask_composite: MaskComposite,
         drop_shadows: Vec<DropShadow>,
         clip_rect: Option<Rect>,
         clip_radii: Option<(Rect, CornerRadii)>,
@@ -108,6 +162,9 @@ impl DrawCommand {
 /// Builds a [`DisplayList`] in CSS stacking order with `BeginLayer`/`EndLayer` wrapping full
 /// stacking subtrees so opacity, blur, masks, drop shadows, rounded clips, and transforms affect
 /// both parent and descendant nodes together.
+///
+/// Marks both axes hovered for every node ID in `hovered_scrollbars`. For per-axis hover and
+/// active drag state, use [`build_display_list_with_scrollbars`].
 #[must_use]
 pub fn build_display_list(
     width: u32,
@@ -116,6 +173,36 @@ pub fn build_display_list(
     nodes: &[ResolvedNode],
     stacking_order: &[StackingItem],
     hovered_scrollbars: &[NodeId],
+) -> DisplayList {
+    let states = ScrollbarStates::Legacy(hovered_scrollbars);
+    build_display_list_inner(width, height, clear_color, nodes, stacking_order, &states)
+}
+
+/// Builds a [`DisplayList`] with distinct per-axis hovered and actively dragged scrollbar states.
+#[must_use]
+pub fn build_display_list_with_scrollbars(
+    width: u32,
+    height: u32,
+    clear_color: Color,
+    nodes: &[ResolvedNode],
+    stacking_order: &[StackingItem],
+    hovered_scrollbar: Option<(NodeId, ScrollbarAxis)>,
+    active_scrollbar: Option<(NodeId, ScrollbarAxis)>,
+) -> DisplayList {
+    let states = ScrollbarStates::PerAxis {
+        hovered: hovered_scrollbar,
+        active: active_scrollbar,
+    };
+    build_display_list_inner(width, height, clear_color, nodes, stacking_order, &states)
+}
+
+fn build_display_list_inner(
+    width: u32,
+    height: u32,
+    clear_color: Color,
+    nodes: &[ResolvedNode],
+    stacking_order: &[StackingItem],
+    scrollbar_states: &ScrollbarStates<'_>,
 ) -> DisplayList {
     let by_id: HashMap<NodeId, &ResolvedNode> = nodes.iter().map(|n| (n.id, n)).collect();
     let order_map: HashMap<NodeId, &StackingItem> =
@@ -130,12 +217,12 @@ pub fn build_display_list(
     if roots.iter().any(|r| !order_map.contains_key(&r.id)) {
         for item in stacking_order {
             if let Some(&node) = by_id.get(&item.node_id) {
-                emit_single_node(&mut commands, node, item, hovered_scrollbars);
+                emit_single_node(&mut commands, node, item, scrollbar_states);
             }
         }
     } else {
         for root in roots {
-            emit_context_subtree(&mut commands, root, &by_id, &order_map, hovered_scrollbars);
+            emit_context_subtree(&mut commands, root, &by_id, &order_map, scrollbar_states);
         }
     }
 

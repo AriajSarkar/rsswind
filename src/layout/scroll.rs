@@ -6,8 +6,11 @@ use std::hash::BuildHasher;
 use crate::ir::{NodeId, OverflowMode, PositionMode, Rect, ResolvedNode};
 pub use crate::layout::scroll_math::{
     clamp_scroll_offset, compute_sticky_offset, intersect_rects, resolve_fixed_bounds,
+    resolve_inset_px,
 };
-use crate::layout::scroll_math::{clips_overflow_axes, compute_content_size};
+use crate::layout::scroll_math::{
+    clips_axis, compute_content_size, inner_padding_box, intersect_axis_clip,
+};
 pub use crate::layout::scrollbar::{
     SCROLLBAR_WIDTH_AUTO, SCROLLBAR_WIDTH_THIN, ScrollbarGeometry, compute_scrollbar_geometry,
     reserved_scrollbar_thickness, scrollbar_thickness,
@@ -17,7 +20,7 @@ pub use crate::layout::scrollbar::{
 struct ScrollContext {
     clip_rect: Option<Rect>,
     accum_scroll: [f32; 2],
-    enclosing_scroll: Option<(Rect, [f32; 2])>,
+    enclosing_scroll: Option<Rect>,
     containing_bounds: Rect,
 }
 
@@ -72,14 +75,17 @@ fn visit_node<S: BuildHasher>(
         return;
     };
     let natural = natural_bounds[idx];
-    let (position, inset) = (nodes[idx].style.position, nodes[idx].style.inset);
+    let (position, inset, inset_pct) =
+        (nodes[idx].style.position, nodes[idx].style.inset, nodes[idx].style.inset_pct);
     let (overflow_x, overflow_y) = (nodes[idx].style.overflow_x, nodes[idx].style.overflow_y);
+    let borders = nodes[idx].style.borders;
     let scrollbar_style = nodes[idx].style.scrollbar;
     let children = nodes[idx].children.clone();
 
     let (placed, own_clip, accum_scroll) = match position {
         PositionMode::Fixed => {
-            (resolve_fixed_bounds(natural, viewport, inset), Some(viewport), [0.0, 0.0])
+            let eff_inset = resolve_inset_px(inset, inset_pct, [viewport.width, viewport.height]);
+            (resolve_fixed_bounds(natural, viewport, eff_inset), Some(viewport), [0.0, 0.0])
         }
         PositionMode::Sticky => {
             let mut rect = Rect {
@@ -87,8 +93,15 @@ fn visit_node<S: BuildHasher>(
                 y: natural.y - ctx.accum_scroll[1],
                 ..natural
             };
-            let extra = ctx.enclosing_scroll.map_or([0.0, 0.0], |(sv, so)| {
-                compute_sticky_offset(natural, sv, ctx.containing_bounds, so, inset)
+            let extra = ctx.enclosing_scroll.map_or([0.0, 0.0], |sv| {
+                let eff_inset = resolve_inset_px(inset, inset_pct, [sv.width, sv.height]);
+                compute_sticky_offset(
+                    natural,
+                    sv,
+                    ctx.containing_bounds,
+                    ctx.accum_scroll,
+                    eff_inset,
+                )
             });
             rect.x += extra[0];
             rect.y += extra[1];
@@ -108,7 +121,7 @@ fn visit_node<S: BuildHasher>(
     let content_size = compute_content_size(natural, &children, index_map, natural_bounds, nodes);
     let is_scroll = matches!(overflow_x, OverflowMode::Scroll | OverflowMode::Auto)
         || matches!(overflow_y, OverflowMode::Scroll | OverflowMode::Auto);
-    let clips = clips_overflow_axes(overflow_x, overflow_y);
+    let (clip_x, clip_y) = (clips_axis(overflow_x), clips_axis(overflow_y));
     let requested = scroll_offsets.get(&node_id).copied().unwrap_or([0.0, 0.0]);
     let clamped = if is_scroll {
         clamp_scroll_offset(requested, [natural.width, natural.height], content_size)
@@ -132,20 +145,17 @@ fn visit_node<S: BuildHasher>(
         ));
     }
 
-    let child_clip = if clips {
-        Some(own_clip.map_or(placed, |c| intersect_rects(c, placed)))
-    } else {
-        own_clip
-    };
+    let inner_placed = inner_padding_box(placed, &borders);
+    let child_clip = intersect_axis_clip(own_clip, inner_placed, clip_x, clip_y);
     let child_ctx = ScrollContext {
         clip_rect: child_clip,
         accum_scroll: [accum_scroll[0] + clamped[0], accum_scroll[1] + clamped[1]],
         enclosing_scroll: if is_scroll {
-            Some((placed, clamped))
+            Some(inner_placed)
         } else {
             ctx.enclosing_scroll
         },
-        containing_bounds: natural,
+        containing_bounds: inner_padding_box(natural, &borders),
     };
     for child_id in children {
         visit_node(

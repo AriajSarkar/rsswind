@@ -90,7 +90,11 @@ pub(crate) fn evaluate_animation_progress(
         IterationCount::Infinite => None,
     };
     if finite_count == Some(0) || anim.duration_secs <= f32::EPSILON {
-        return Some((final_animation_progress(anim.iterations, anim.direction), true));
+        return if matches!(anim.fill_mode, FillMode::Forwards | FillMode::Both) {
+            Some((final_animation_progress(anim.iterations, anim.direction), true))
+        } else {
+            None
+        };
     }
 
     let total_cycles = f64::from(active_time) / f64::from(anim.duration_secs);
@@ -112,9 +116,10 @@ pub(crate) fn evaluate_animation_progress(
         reason = "non-negative cycle index parity"
     )]
     let cycle_index = cycle_floor as u64;
+    // Return raw directed progress; `KeyframesRule::sample_with_default_easing` applies
+    // `anim.easing` per keyframe interval so stops are never double-eased.
     #[expect(clippy::cast_possible_truncation, reason = "fractional cycle is in 0.0..1.0")]
-    let eased = anim.easing.sample(local as f32);
-    Some((directed_progress(eased, cycle_index, anim.direction), false))
+    Some((directed_progress(local as f32, cycle_index, anim.direction), false))
 }
 
 pub(crate) fn directed_progress(raw: f32, cycle_index: u64, direction: AnimationDirection) -> f32 {

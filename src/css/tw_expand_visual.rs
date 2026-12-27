@@ -1,34 +1,50 @@
-//! Border, radius, typography, shadow, blur, mask, and gradient TW v4.3.5 expanders.
+//! Border, radius, and gradient TW v4.3.5 expanders (delegates typography/effects to `tw_expand_fx`).
 
 use super::tw_expand::{ExpandedRule, escape_class_selector, unwrap_arbitrary};
+use super::tw_expand_anim::expand_effects;
 use super::tw_expand_color::expand_color_util;
 pub(super) use super::tw_expand_color::resolve_tw_color;
-use super::tw_expand_layout::parse_tw_dim;
+use super::tw_expand_fx::expand_typography;
+use super::tw_expand_space::parse_tw_dim;
 
 pub(super) fn combine_gradient_tokens(tokens: &[&str]) -> Option<ExpandedRule> {
-    let dir_tok = tokens.iter().copied().find(|t| t.starts_with("bg-linear-to-"))?;
-    let angle = match dir_tok.strip_prefix("bg-linear-to-")? {
-        "t" => "0deg",
-        "tr" => "45deg",
-        "r" => "90deg",
-        "br" => "135deg",
-        "b" => "180deg",
-        "bl" => "225deg",
-        "l" => "270deg",
-        "tl" => "315deg",
-        _ => return None,
-    };
+    let dir_tok = tokens
+        .iter()
+        .copied()
+        .find(|t| t.starts_with("bg-linear-to-") || matches!(*t, "bg-radial" | "bg-conic"))?;
     let from_tok = tokens.iter().copied().find(|t| t.starts_with("from-"))?;
     let to_tok = tokens.iter().copied().find(|t| t.starts_with("to-"))?;
+    let via_tok = tokens.iter().copied().find(|t| t.starts_with("via-"));
     let from = resolve_tw_color(from_tok.strip_prefix("from-")?);
     let to = resolve_tw_color(to_tok.strip_prefix("to-")?);
-    let selector = format!(
-        "{}{}{}",
-        escape_class_selector(dir_tok),
-        escape_class_selector(from_tok),
-        escape_class_selector(to_tok),
-    );
-    let decl = format!("background-image: linear-gradient({angle} in oklch, {from}, {to});");
+    let stops = match via_tok.and_then(|v| v.strip_prefix("via-")) {
+        Some(v) => format!("{from}, {}, {to}", resolve_tw_color(v)),
+        None => format!("{from}, {to}"),
+    };
+    let mut selector =
+        format!("{}{}", escape_class_selector(dir_tok), escape_class_selector(from_tok));
+    if let Some(vt) = via_tok {
+        selector.push_str(&escape_class_selector(vt));
+    }
+    selector.push_str(&escape_class_selector(to_tok));
+    let decl = match dir_tok {
+        "bg-radial" => format!("background-image: radial-gradient(in oklch, {stops});"),
+        "bg-conic" => format!("background-image: conic-gradient(in oklch, {stops});"),
+        _ => {
+            let angle = match dir_tok.strip_prefix("bg-linear-to-")? {
+                "t" => "0deg",
+                "tr" => "45deg",
+                "r" => "90deg",
+                "br" => "135deg",
+                "b" => "180deg",
+                "bl" => "225deg",
+                "l" => "270deg",
+                "tl" => "315deg",
+                _ => return None,
+            };
+            format!("background-image: linear-gradient({angle} in oklch, {stops});")
+        }
+    };
     Some(ExpandedRule {
         selector,
         declarations: decl,
@@ -39,38 +55,49 @@ pub(super) fn combine_gradient_tokens(tokens: &[&str]) -> Option<ExpandedRule> {
 }
 
 pub(super) fn expand_visual_decl(core: &str) -> Option<String> {
-    if core.starts_with("bg-linear-to-") || core.starts_with("from-") || core.starts_with("to-") {
+    if core.starts_with("bg-linear-to-")
+        || matches!(core, "bg-radial" | "bg-conic")
+        || core.starts_with("from-")
+        || core.starts_with("via-")
+        || core.starts_with("to-")
+    {
         return None;
     }
-    if let Some(d) = expand_border_and_radius(core) {
-        return Some(d);
-    }
-    if let Some(d) = expand_typography(core) {
-        return Some(d);
-    }
-    if let Some(d) = expand_effects(core) {
-        return Some(d);
-    }
-    expand_color_util(core)
+    super::tw_expand_phase8::expand_phase8_util(core)
+        .or_else(|| expand_border_and_radius(core))
+        .or_else(|| expand_typography(core))
+        .or_else(|| expand_effects(core))
+        .or_else(|| expand_color_util(core))
 }
 
 fn expand_border_and_radius(core: &str) -> Option<String> {
     let fixed = match core {
         "border" => "border-width: 1px; border-style: solid;",
-        "border-0" => "border-width: 0px;",
-        "border-2" => "border-width: 2px;",
-        "border-4" => "border-width: 4px;",
-        "border-8" => "border-width: 8px;",
+        "border-0" | "border-1" | "border-2" | "border-4" | "border-8" => {
+            return Some(format!("border-width: {}px;", &core[7..]));
+        }
+        "border-x" => {
+            "border-left-width: 1px; border-left-style: solid; border-right-width: 1px; border-right-style: solid;"
+        }
+        "border-y" => {
+            "border-top-width: 1px; border-top-style: solid; border-bottom-width: 1px; border-bottom-style: solid;"
+        }
         "border-t" => "border-top-width: 1px; border-top-style: solid;",
         "border-r" => "border-right-width: 1px; border-right-style: solid;",
         "border-b" => "border-bottom-width: 1px; border-bottom-style: solid;",
         "border-l" => "border-left-width: 1px; border-left-style: solid;",
+        "border-s" => "border-inline-start-width: 1px; border-inline-start-style: solid;",
+        "border-e" => "border-inline-end-width: 1px; border-inline-end-style: solid;",
         "border-bs" => "border-block-start-width: 1px; border-block-start-style: solid;",
         "border-be" => "border-block-end-width: 1px; border-block-end-style: solid;",
-        "border-solid" => "border-style: solid;",
-        "border-dashed" => "border-style: dashed;",
-        "border-dotted" => "border-style: dotted;",
+        "border-solid" | "border-dashed" | "border-dotted" | "border-double" | "border-hidden" => {
+            return Some(format!("border-style: {};", &core[7..]));
+        }
         "border-none" => "border: none;",
+        "bg-clip-border" => "background-clip: border-box;",
+        "bg-clip-padding" => "background-clip: padding-box;",
+        "bg-clip-content" => "background-clip: content-box;",
+        "bg-clip-text" => "background-clip: text;",
         "rounded-none" => "border-radius: 0px;",
         "rounded-xs" => "border-radius: var(--radius-xs);",
         "rounded-sm" | "rounded" => "border-radius: 4px;",
@@ -80,148 +107,75 @@ fn expand_border_and_radius(core: &str) -> Option<String> {
         "rounded-2xl" => "border-radius: 16px;",
         "rounded-3xl" => "border-radius: 24px;",
         "rounded-full" => "border-radius: 999px;",
+        "outline" => "outline-width: 1px; outline-style: solid;",
         "outline-none" => "outline: none;",
-        "outline-1" => "outline-width: 1px; outline-style: solid;",
-        "outline-2" => "outline-width: 2px; outline-style: solid;",
-        "outline-4" => "outline-width: 4px; outline-style: solid;",
+        "outline-0" | "outline-1" | "outline-2" | "outline-4" | "outline-8" => {
+            return Some(format!("outline-width: {}px; outline-style: solid;", &core[8..]));
+        }
+        "outline-solid" | "outline-dashed" | "outline-dotted" | "outline-double"
+        | "outline-hidden" => {
+            return Some(format!("outline-style: {};", &core[8..]));
+        }
         "ring" => "--tw-ring-width: 3px;",
-        "ring-0" => "--tw-ring-width: 0px;",
-        "ring-1" => "--tw-ring-width: 1px;",
-        "ring-2" => "--tw-ring-width: 2px;",
-        "ring-4" => "--tw-ring-width: 4px;",
-        _ => {
-            if let Some(r) = core.strip_prefix("rounded-") {
-                let v =
-                    unwrap_arbitrary(r).map_or_else(|| format!("var(--radius-{r})"), str::to_owned);
-                return Some(format!("border-radius: {v};"));
-            }
-            if let Some(o) = core.strip_prefix("outline-offset-") {
-                let v = parse_tw_dim(o, false)?;
-                return Some(format!("outline-offset: {v};"));
-            }
-            if let Some(o) = core.strip_prefix("ring-offset-") {
-                let v = parse_tw_dim(o, false)?;
-                return Some(format!("--tw-ring-offset-width: {v};"));
-            }
-            return None;
+        "ring-inset" => "--tw-ring-inset: inset;",
+        "ring-0" | "ring-1" | "ring-2" | "ring-4" | "ring-8" => {
+            return Some(format!("--tw-ring-width: {}px;", &core[5..]));
         }
+        _ => return expand_border_radius_prefix(core),
     };
     Some(fixed.to_owned())
 }
 
-fn expand_typography(core: &str) -> Option<String> {
-    let fixed = match core {
-        "text-xs" => "font-size: 12px; line-height: 16px;",
-        "text-sm" => "font-size: 14px; line-height: 20px;",
-        "text-base" => "font-size: 16px; line-height: 24px;",
-        "text-lg" => "font-size: 18px; line-height: 28px;",
-        "text-xl" => "font-size: 20px; line-height: 28px;",
-        "text-2xl" => "font-size: 24px; line-height: 32px;",
-        "text-3xl" => "font-size: 30px; line-height: 36px;",
-        "text-4xl" => "font-size: 36px; line-height: 40px;",
-        "text-left" => "text-align: left;",
-        "text-center" => "text-align: center;",
-        "text-right" => "text-align: right;",
-        "text-ellipsis" => "text-overflow: ellipsis;",
-        "text-clip" => "text-overflow: clip;",
-        "truncate" => "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
-        "whitespace-normal" => "white-space: normal;",
-        "whitespace-nowrap" => "white-space: nowrap;",
-        "whitespace-pre" => "white-space: pre;",
-        "underline" => "text-decoration: underline;",
-        "no-underline" => "text-decoration: none;",
-        "font-thin" => "font-weight: 100;",
-        "font-light" => "font-weight: 300;",
-        "font-normal" => "font-weight: 400;",
-        "font-medium" => "font-weight: 500;",
-        "font-semibold" => "font-weight: 600;",
-        "font-bold" => "font-weight: 700;",
-        "font-extrabold" => "font-weight: 800;",
-        "font-black" => "font-weight: 900;",
-        "italic" => "font-style: italic;",
-        "not-italic" => "font-style: normal;",
-        "tabular-nums" => "font-feature-settings: \"tnum\" 1;",
-        "leading-none" => "line-height: 1;",
-        "leading-tight" => "line-height: 1.25;",
-        "leading-normal" => "line-height: 1.5;",
-        "leading-relaxed" => "line-height: 1.625;",
-        "tracking-tight" => "letter-spacing: -0.025em;",
-        "tracking-normal" => "letter-spacing: 0em;",
-        "tracking-wide" => "letter-spacing: 0.025em;",
-        "wrap-normal" => "overflow-wrap: normal;",
-        "wrap-break-word" => "overflow-wrap: break-word;",
-        "wrap-anywhere" => "overflow-wrap: anywhere;",
-        _ => {
-            if let Some(sz) = core.strip_prefix("text-").and_then(unwrap_arbitrary)
-                && (sz.contains("px")
-                    || sz.contains("rem")
-                    || sz.contains("em")
-                    || sz.contains("clamp"))
-            {
-                return Some(format!("font-size: {};", sz.replace('_', " ")));
+fn expand_border_radius_prefix(core: &str) -> Option<String> {
+    if let Some(arb) = core.strip_prefix("border-").and_then(unwrap_arbitrary)
+        && (arb.ends_with("px") || arb.ends_with("rem") || arb.ends_with("em"))
+    {
+        return Some(format!("border-width: {arb};"));
+    }
+    if let Some(r) = core.strip_prefix("rounded-") {
+        for (prefix, props) in [
+            ("tl-", &["border-top-left-radius"][..]),
+            ("tr-", &["border-top-right-radius"][..]),
+            ("br-", &["border-bottom-right-radius"][..]),
+            ("bl-", &["border-bottom-left-radius"][..]),
+            ("t-", &["border-top-left-radius", "border-top-right-radius"][..]),
+            ("r-", &["border-top-right-radius", "border-bottom-right-radius"][..]),
+            ("b-", &["border-bottom-left-radius", "border-bottom-right-radius"][..]),
+            ("l-", &["border-top-left-radius", "border-bottom-left-radius"][..]),
+        ] {
+            if let Some(tok) = r.strip_prefix(prefix) {
+                let v = resolve_radius_token(tok);
+                return Some(
+                    props.iter().map(|p| format!("{p}: {v};")).collect::<Vec<_>>().join(" "),
+                );
             }
-            if let Some(ff) = core.strip_prefix("font-features-").and_then(unwrap_arbitrary) {
-                return Some(format!("font-feature-settings: {};", ff.replace('_', " ")));
-            }
-            if let Some(lh) = core.strip_prefix("leading-") {
-                return Some(format!("line-height: {};", parse_tw_dim(lh, true)?));
-            }
-            if let Some(tab) = core.strip_prefix("tab-") {
-                let n = tab.parse::<u32>().ok()?;
-                return Some(format!("tab-size: {n};"));
-            }
-            return None;
         }
-    };
-    Some(fixed.to_owned())
+        return Some(format!("border-radius: {};", resolve_radius_token(r)));
+    }
+    if let Some(o) = core.strip_prefix("outline-offset-") {
+        let v = parse_tw_dim(o, false)?;
+        return Some(format!("outline-offset: {v};"));
+    }
+    let o = core.strip_prefix("ring-offset-")?;
+    if let Some(v) = parse_tw_dim(o, false) {
+        return Some(format!("--tw-ring-offset-width: {v};"));
+    }
+    Some(format!("--tw-ring-offset-color: {};", resolve_tw_color(o)))
 }
 
-fn expand_effects(core: &str) -> Option<String> {
-    let fixed = match core {
-        "shadow-none" => "box-shadow: none;",
-        "shadow-sm" => "box-shadow: 0px 1px 2px rgba(0, 0, 0, 0.2);",
-        "shadow" | "shadow-md" => "box-shadow: 0px 4px 10px rgba(0, 0, 0, 0.25);",
-        "shadow-lg" => "box-shadow: 0px 10px 20px rgba(0, 0, 0, 0.3);",
-        "shadow-xl" => "box-shadow: 0px 14px 32px rgba(0, 0, 0, 0.35);",
-        "shadow-2xl" => "box-shadow: 0px 24px 48px rgba(0, 0, 0, 0.45);",
-        "text-shadow-none" => "text-shadow: none;",
-        "text-shadow-sm" => "text-shadow: 0px 1px 2px rgba(0, 0, 0, 0.35);",
-        "text-shadow-md" => "text-shadow: 0px 2px 4px rgba(0, 0, 0, 0.45);",
-        "text-shadow-lg" => "text-shadow: 0px 4px 8px rgba(0, 0, 0, 0.55);",
-        "drop-shadow-sm" => "filter: drop-shadow(0px 1px 2px rgba(0, 0, 0, 0.25));",
-        "drop-shadow-md" => "filter: drop-shadow(0px 4px 6px rgba(0, 0, 0, 0.3));",
-        "drop-shadow-lg" => "filter: drop-shadow(0px 10px 14px rgba(0, 0, 0, 0.35));",
-        "blur-sm" => "filter: blur(4px);",
-        "blur-md" => "filter: blur(12px);",
-        "blur-lg" => "filter: blur(16px);",
-        "backdrop-blur-sm" => "backdrop-filter: blur(4px);",
-        "backdrop-blur-md" => "backdrop-filter: blur(12px);",
-        "backdrop-blur-lg" => "backdrop-filter: blur(16px);",
-        "mask-b-from-0%" => "mask-image: linear-gradient(to bottom, rgba(0,0,0,1), rgba(0,0,0,0));",
-        "transition" => "transition: all 150ms ease;",
-        "transition-colors" => {
-            "transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;"
-        }
-        "transition-transform" => "transition: transform 150ms ease;",
-        "transition-opacity" => "transition: opacity 150ms ease;",
-        "ease-linear" => "transition-timing-function: linear;",
-        "ease-in" => "transition-timing-function: ease-in;",
-        "ease-out" => "transition-timing-function: ease-out;",
-        "ease-in-out" => "transition-timing-function: ease-in-out;",
-        _ => {
-            if let Some(prop) = core.strip_prefix("transition-").and_then(unwrap_arbitrary) {
-                return Some(format!("transition-property: {prop}; transition-duration: 150ms;"));
-            }
-            if let Some(op) = core.strip_prefix("opacity-") {
-                let p = op.parse::<f32>().ok()?.clamp(0.0, 100.0) / 100.0;
-                return Some(format!("opacity: {p};"));
-            }
-            if let Some(ms) = core.strip_prefix("duration-") {
-                let d = ms.parse::<u32>().ok()?;
-                return Some(format!("transition-duration: {d}ms;"));
-            }
-            return None;
-        }
-    };
-    Some(fixed.to_owned())
+fn resolve_radius_token(r: &str) -> String {
+    if let Some(arb) = unwrap_arbitrary(r) {
+        return arb.to_owned();
+    }
+    match r {
+        "none" => "0px".to_owned(),
+        "sm" => "4px".to_owned(),
+        "md" => "6px".to_owned(),
+        "lg" => "8px".to_owned(),
+        "xl" => "12px".to_owned(),
+        "2xl" => "16px".to_owned(),
+        "3xl" => "24px".to_owned(),
+        "full" => "999px".to_owned(),
+        _ => format!("var(--radius-{r})"),
+    }
 }

@@ -196,7 +196,7 @@ pub fn save_pipeline_cache(
         fs::create_dir_all(parent).map_err(|err| gpu_err(&format!("cache mkdir failed: {err}")))?;
     }
 
-    let tmp_path = path.with_extension("bin.tmp");
+    let tmp_path = path.with_extension(format!("bin.{}.tmp", std::process::id()));
     fs::write(&tmp_path, &encoded).map_err(|err| gpu_err(&format!("cache write failed: {err}")))?;
     replace_file(&tmp_path, path)
 }

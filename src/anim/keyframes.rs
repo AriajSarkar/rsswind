@@ -95,6 +95,17 @@ impl KeyframesRule {
     /// Samples every property declared in the rule at normalized progress `t` in `0.0..=1.0`.
     #[must_use]
     pub fn sample(&self, t: f32) -> BTreeMap<String, AnimValue> {
+        self.sample_with_default_easing(t, EasingFunction::Linear)
+    }
+
+    /// Samples every property using `default_easing` per keyframe segment when a stop has
+    /// `EasingFunction::Linear` (avoids double-easing across the whole iteration).
+    #[must_use]
+    pub fn sample_with_default_easing(
+        &self,
+        t: f32,
+        default_easing: EasingFunction,
+    ) -> BTreeMap<String, AnimValue> {
         let progress = if t.is_finite() {
             t.clamp(0.0, 1.0)
         } else {
@@ -111,7 +122,7 @@ impl KeyframesRule {
 
         let mut out = BTreeMap::new();
         for prop in names {
-            if let Some(value) = self.sample_property(&prop, progress) {
+            if let Some(value) = self.sample_property_with_easing(&prop, progress, default_easing) {
                 out.insert(prop, value);
             }
         }
@@ -121,6 +132,17 @@ impl KeyframesRule {
     /// Samples a single property at normalized progress `t` in `0.0..=1.0`.
     #[must_use]
     pub fn sample_property(&self, property: &str, t: f32) -> Option<AnimValue> {
+        self.sample_property_with_easing(property, t, EasingFunction::Linear)
+    }
+
+    /// Samples a single property using `default_easing` when `from_stop.easing` is `Linear`.
+    #[must_use]
+    pub fn sample_property_with_easing(
+        &self,
+        property: &str,
+        t: f32,
+        default_easing: EasingFunction,
+    ) -> Option<AnimValue> {
         let progress = if t.is_finite() {
             t.clamp(0.0, 1.0)
         } else {
@@ -150,7 +172,12 @@ impl KeyframesRule {
                     return Some(to);
                 }
                 let local_t = ((progress - from_stop.offset) / span).clamp(0.0, 1.0);
-                let eased = from_stop.easing.sample(local_t);
+                let curve = if from_stop.easing == EasingFunction::Linear {
+                    default_easing
+                } else {
+                    from_stop.easing
+                };
+                let eased = curve.sample(local_t);
                 Some(interpolate_value(from, to, eased).unwrap_or(from))
             }
             (None, None) => None,
@@ -172,7 +199,7 @@ pub struct StartingStyle {
 }
 
 impl StartingStyle {
-    /// Creates a `@starting-style` entry descriptor.
+    /// Creates a `@starting-style` entry descriptor (negative `delay_secs` starts mid-transition).
     #[must_use]
     pub const fn new(
         values: BTreeMap<String, AnimValue>,
@@ -183,7 +210,7 @@ impl StartingStyle {
         Self {
             values,
             duration_secs: duration_secs.max(0.0),
-            delay_secs: delay_secs.max(0.0),
+            delay_secs,
             easing,
         }
     }

@@ -1,5 +1,6 @@
 //! Pure computed-style, cascade-winner, box-model, stacking, and diagnostic inspector.
 
+use super::inspector_spec::selector_list_specificity;
 use crate::css::Stylesheet;
 use crate::ir::{
     Color, ComputedStyle, Diagnostic, EdgeSizes, NodeId, Rect, ResolvedNode, StackingItem,
@@ -130,29 +131,115 @@ pub fn overlay_boxes(snapshot: &InspectorSnapshot) -> Vec<InspectorOverlayBox> {
     ]
 }
 
-/// Finds winning declarations across rules whose selectors appear in `selectors`.
+/// Finds winning declarations across `cascade_rules` (with `@layer`, specificity, `!important`,
+/// and source order), falling back to legacy `sheet.rules` when `cascade_rules` is empty.
 #[must_use]
 pub fn find_cascade_winners(sheet: &Stylesheet, selectors: &[&str]) -> Vec<CascadeWinner> {
-    let mut winners: Vec<CascadeWinner> = Vec::new();
-    for rule in &sheet.rules {
-        if !selectors.contains(&rule.selector.as_str()) {
-            continue;
+    if !sheet.cascade_rules.is_empty() {
+        let layer_count = sheet.layers.len();
+        let mut decls = Vec::new();
+        for rule in &sheet.cascade_rules {
+            if !selectors.contains(&rule.selector.as_str()) {
+                continue;
+            }
+            let spec = selector_list_specificity(&rule.selector);
+            let pos = rule
+                .layer
+                .as_deref()
+                .map(|name| sheet.layers.iter().position(|l| l == name).unwrap_or(layer_count));
+            for decl in &rule.declarations {
+                let layer_rank = if decl.important {
+                    pos.map_or(0, |p| layer_count.saturating_sub(p) + 1)
+                } else {
+                    pos.unwrap_or(usize::MAX)
+                };
+                decls.push(((decl.important, layer_rank, spec, rule.source_order), rule, decl));
+            }
         }
-        for decl in &rule.declarations {
+        decls.sort_by_key(|(key, _, _)| *key);
+        let mut winners: Vec<CascadeWinner> = Vec::new();
+        for (_, rule, decl) in decls {
             let candidate = CascadeWinner {
                 property: decl.property.clone(),
                 selector: rule.selector.clone(),
-                layer: None,
+                layer: rule.layer.clone(),
                 important: decl.important,
                 value: decl.value.clone(),
             };
             if let Some(existing) = winners.iter_mut().find(|w| w.property == decl.property) {
-                if candidate.important || !existing.important {
-                    *existing = candidate;
-                }
+                *existing = candidate;
             } else {
                 winners.push(candidate);
             }
+        }
+        return winners;
+    }
+    let mut winners: Vec<CascadeWinner> = Vec::new();
+    for rule in &sheet.rules {
+        if selectors.contains(&rule.selector.as_str()) {
+            push_rule_winners(&mut winners, &rule.selector, None, &rule.declarations);
+        }
+    }
+    winners
+}
+
+fn push_rule_winners(
+    winners: &mut Vec<CascadeWinner>,
+    selector: &str,
+    layer: Option<&str>,
+    decls: &[crate::css::Declaration],
+) {
+    for decl in decls {
+        let candidate = CascadeWinner {
+            property: decl.property.clone(),
+            selector: selector.to_owned(),
+            layer: layer.map(str::to_owned),
+            important: decl.important,
+            value: decl.value.clone(),
+        };
+        if let Some(existing) = winners.iter_mut().find(|w| w.property == decl.property) {
+            if candidate.important || !existing.important {
+                *existing = candidate;
+            }
+        } else {
+            winners.push(candidate);
+        }
+    }
+}
+
+/// Resolves exact winning declarations for a live `target` node using `resolve_node_style`
+/// (CSS Cascade 5: `@layer`, `@media`, `@supports`, specificity, `!important`, source order).
+#[must_use]
+pub fn find_node_cascade_winners(app: &crate::ui::AppState, target: NodeId) -> Vec<CascadeWinner> {
+    let Some(elem) = app.element_state_for_node(target) else {
+        return Vec::new();
+    };
+    let sheet = app.effective_stylesheet();
+    let resolved = crate::css::resolve_node_style(sheet, &elem, None, app.media_env());
+    let mut winners: Vec<CascadeWinner> = resolved
+        .winners
+        .into_values()
+        .map(|w| CascadeWinner {
+            property: w.property,
+            selector: String::new(),
+            layer: w.layer,
+            important: w.important,
+            value: w.value,
+        })
+        .collect();
+    // Attach matching selector label when unambiguously identifiable in `cascade_rules`.
+    let env = app.media_env();
+    for w in &mut winners {
+        if let Some(rule) = sheet.cascade_rules.iter().rev().find(|r| {
+            r.layer == w.layer
+                && r.media.iter().all(|m| crate::css::matches_media(m, env))
+                && crate::css::match_selector_list(&r.selector, &elem, &sheet.custom_variants)
+                    .is_some()
+                && r.declarations.iter().any(|d| {
+                    d.property == w.property && d.value == w.value && d.important == w.important
+                })
+        }) {
+            w.selector.clone_from(&rule.selector);
         }
     }
     winners

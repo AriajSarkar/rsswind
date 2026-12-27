@@ -12,7 +12,7 @@ use crate::gpu::{
 };
 use crate::ir::Color;
 use crate::layout::text::sanitize_dpi_scale;
-use crate::paint::build_display_list;
+use crate::paint::build_display_list_with_scrollbars;
 use crate::ui::AppState;
 
 use super::window::FramePresenter;
@@ -200,13 +200,14 @@ impl FramePresenter for ShellPresenter {
                 config.format,
             )?;
         } else {
-            let dl = build_display_list(
+            let dl = build_display_list_with_scrollbars(
                 target_w,
                 target_h,
                 self.clear_color,
                 app.resolved(),
                 app.stacking(),
-                &[],
+                app.hovered_scrollbar(),
+                app.active_scrollbar(),
             );
             renderer.render_display_list_to_surface_with_clear(
                 &dl,
@@ -218,6 +219,14 @@ impl FramePresenter for ShellPresenter {
         }
         renderer.queue.present(frame);
         Ok(())
+    }
+}
+
+impl Drop for ShellPresenter {
+    fn drop(&mut self) {
+        if let Some(renderer) = &self.renderer {
+            let _ = renderer.save_pipeline_cache();
+        }
     }
 }
 

@@ -4,10 +4,14 @@ use taffy::Overflow;
 use taffy::prelude::*;
 
 use crate::ir::{
-    AlignMode, BoxSizing, ComputedStyle, DisplayMode, EdgeSizes, FlexDirection as IrFlexDirection,
-    JustifyMode, LineStyle, OverflowMode, PositionMode, TextStyle,
+    BoxSizing, ComputedStyle, DisplayMode, EdgeSizes, FlexDirection as IrFlexDirection,
+    IntrinsicSize, OverflowMode, PositionMode, TextStyle,
 };
 use crate::layout::scroll::reserved_scrollbar_thickness;
+use crate::layout::style_grid::{
+    border_lp, convert_auto_tracks, convert_grid_span, edges_lp, edges_lpa, map_align_content,
+    map_align_items, map_grid_auto_flow, map_justify_content, resolve_grid_templates,
+};
 
 /// Logical block/inline edge lengths resolved against writing direction.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -66,60 +70,30 @@ pub fn scale_text_style(style: &TextStyle, effective_zoom: f32) -> TextStyle {
 #[must_use]
 pub fn to_taffy_style(style: &ComputedStyle, effective_zoom: f32) -> Style {
     let z = sanitize_zoom(effective_zoom);
-    let display = match style.display {
-        DisplayMode::Block => Display::Block,
-        DisplayMode::Flex => Display::Flex,
-        DisplayMode::Grid => Display::Grid,
-        DisplayMode::None => Display::None,
-    };
-    let flex_direction = match style.flex_direction {
-        IrFlexDirection::Row => FlexDirection::Row,
-        IrFlexDirection::Column => FlexDirection::Column,
-        IrFlexDirection::RowReverse => FlexDirection::RowReverse,
-        IrFlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
-    };
-    let flex_wrap = if style.flex_wrap {
+    if style.sr_only {
+        return sr_only_taffy_style(z);
+    }
+    let display = map_display_mode(style.display);
+    let flex_direction = map_flex_direction(style.flex_direction);
+    let flex_wrap = if style.flex_wrap_reverse {
+        FlexWrap::WrapReverse
+    } else if style.flex_wrap {
         FlexWrap::Wrap
     } else {
         FlexWrap::NoWrap
     };
-    let align_items = match style.align_items {
-        AlignMode::Stretch => AlignItems::STRETCH,
-        AlignMode::Start => AlignItems::FLEX_START,
-        AlignMode::Center => AlignItems::CENTER,
-        AlignMode::End => AlignItems::FLEX_END,
-        AlignMode::Baseline => AlignItems::BASELINE,
-    };
-    let justify_content = match style.justify_content {
-        JustifyMode::Start => JustifyContent::FLEX_START,
-        JustifyMode::Center => JustifyContent::CENTER,
-        JustifyMode::End => JustifyContent::FLEX_END,
-        JustifyMode::SpaceBetween => JustifyContent::SPACE_BETWEEN,
-        JustifyMode::SpaceAround => JustifyContent::SPACE_AROUND,
-        JustifyMode::SpaceEvenly => JustifyContent::SPACE_EVENLY,
-    };
+    let default_style: Style = Style::default();
     let box_sizing = match style.box_sizing {
         BoxSizing::BorderBox => taffy::BoxSizing::BorderBox,
         BoxSizing::ContentBox => taffy::BoxSizing::ContentBox,
     };
-    let position = match style.position {
-        PositionMode::Static => Position::Static,
-        PositionMode::Relative => Position::Relative,
-        PositionMode::Absolute => Position::Absolute,
-        PositionMode::Fixed => Position::Fixed,
-        PositionMode::Sticky => Position::Sticky,
-    };
+    let position = map_position_mode(style.position);
     let gutter_stable = style.scrollbar.gutter_stable;
-    let ox = map_overflow(style.overflow_x, gutter_stable);
-    let oy = map_overflow(style.overflow_y, gutter_stable);
     let sb_width = reserved_scrollbar_thickness(&style.scrollbar, style.overflow_y)
         .max(reserved_scrollbar_thickness(&style.scrollbar, style.overflow_x))
         * z;
-    let grid_template_columns = if style.display == DisplayMode::Grid && style.grid_columns > 0 {
-        evenly_sized_tracks(style.grid_columns)
-    } else {
-        Vec::new()
-    };
+    let (grid_template_columns, grid_template_rows) = resolve_grid_templates(style, z);
+    let (grid_auto_columns, grid_auto_rows) = resolve_auto_tracks(style, z);
 
     Style {
         display,
@@ -128,16 +102,32 @@ pub fn to_taffy_style(style: &ComputedStyle, effective_zoom: f32) -> Style {
         flex_wrap,
         flex_grow: style.flex_grow,
         flex_shrink: style.flex_shrink,
-        align_items,
-        justify_content,
+        flex_basis: opt_dim_intrinsic(
+            style.flex_basis,
+            style.flex_basis_pct,
+            style.flex_basis_intrinsic,
+            z,
+        ),
+        align_items: map_align_items(style.align_items),
+        align_self: style.align_self.map(map_align_items),
+        align_content: style.align_content.map_or(default_style.align_content, map_align_content),
+        justify_content: map_justify_content(style.justify_content),
+        justify_items: style.justify_items.map_or(default_style.justify_items, map_align_items),
+        justify_self: style.justify_self.map(map_align_items),
         grid_template_columns,
+        grid_template_rows,
+        grid_auto_columns,
+        grid_auto_rows,
+        grid_auto_flow: map_grid_auto_flow(style.grid_auto_flow),
+        grid_column: convert_grid_span(style.grid_column),
+        grid_row: convert_grid_span(style.grid_row),
         gap: Size {
             width: length(style.gap[0] * z),
             height: length(style.gap[1] * z),
         },
         size: Size {
-            width: opt_dim_pct(style.width, style.width_pct, z),
-            height: opt_dim_pct(style.height, style.height_pct, z),
+            width: resolve_width(style, z),
+            height: opt_dim_intrinsic(style.height, style.height_pct, style.height_intrinsic, z),
         },
         min_size: Size {
             width: opt_lpa_pct(style.min_width, style.min_width_pct, z),
@@ -149,7 +139,7 @@ pub fn to_taffy_style(style: &ComputedStyle, effective_zoom: f32) -> Style {
         },
         aspect_ratio: style.aspect_ratio.filter(|r| r.is_finite() && *r > 0.0),
         padding: edges_lp(style.padding, z),
-        margin: edges_lpa(style.margin, z),
+        margin: edges_lpa(style.margin, style.margin_auto, z),
         border: border_lp(&style.borders, z),
         inset: Rect {
             top: opt_lpa_pct(style.inset[0], style.inset_pct[0], z),
@@ -159,11 +149,78 @@ pub fn to_taffy_style(style: &ComputedStyle, effective_zoom: f32) -> Style {
         },
         position,
         overflow: taffy::Point {
-            x: ox,
-            y: oy,
+            x: map_overflow(style.overflow_x, gutter_stable),
+            y: map_overflow(style.overflow_y, gutter_stable),
         },
         scrollbar_width: sb_width,
         ..Style::default()
+    }
+}
+
+fn sr_only_taffy_style(z: f32) -> Style {
+    Style {
+        position: Position::Absolute,
+        overflow: taffy::Point {
+            x: Overflow::Hidden,
+            y: Overflow::Hidden,
+        },
+        size: Size {
+            width: length(z),
+            height: length(z),
+        },
+        ..Style::default()
+    }
+}
+
+fn resolve_auto_tracks(
+    style: &ComputedStyle,
+    z: f32,
+) -> (Vec<TrackSizingFunction>, Vec<TrackSizingFunction>) {
+    if style.display == DisplayMode::Grid {
+        (
+            convert_auto_tracks(&style.grid_auto_columns, z),
+            convert_auto_tracks(&style.grid_auto_rows, z),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    }
+}
+
+fn resolve_width(style: &ComputedStyle, z: f32) -> Dimension {
+    let auto_w =
+        style.width.is_none() && style.width_pct.is_none() && style.width_intrinsic.is_none();
+    if matches!(style.display, DisplayMode::Inline | DisplayMode::InlineBlock) && auto_w {
+        return Dimension::fit_content();
+    }
+    opt_dim_intrinsic(style.width, style.width_pct, style.width_intrinsic, z)
+}
+
+const fn map_display_mode(mode: DisplayMode) -> Display {
+    match mode {
+        DisplayMode::Block | DisplayMode::Inline | DisplayMode::InlineBlock => Display::Block,
+        DisplayMode::FlowRoot => Display::FlowRoot,
+        DisplayMode::Flex => Display::Flex,
+        DisplayMode::Grid => Display::Grid,
+        DisplayMode::Contents | DisplayMode::None => Display::None,
+    }
+}
+
+const fn map_flex_direction(dir: IrFlexDirection) -> FlexDirection {
+    match dir {
+        IrFlexDirection::Row => FlexDirection::Row,
+        IrFlexDirection::Column => FlexDirection::Column,
+        IrFlexDirection::RowReverse => FlexDirection::RowReverse,
+        IrFlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
+    }
+}
+
+const fn map_position_mode(mode: PositionMode) -> Position {
+    match mode {
+        PositionMode::Static => Position::Static,
+        PositionMode::Relative => Position::Relative,
+        PositionMode::Absolute => Position::Absolute,
+        PositionMode::Fixed => Position::Fixed,
+        PositionMode::Sticky => Position::Sticky,
     }
 }
 
@@ -175,6 +232,21 @@ const fn map_overflow(mode: OverflowMode, gutter_stable: bool) -> Overflow {
         OverflowMode::Hidden | OverflowMode::Auto => Overflow::Hidden,
         OverflowMode::Scroll => Overflow::Scroll,
     }
+}
+
+fn opt_dim_intrinsic(
+    px: Option<f32>,
+    pct: Option<f32>,
+    intrinsic: Option<IntrinsicSize>,
+    z: f32,
+) -> Dimension {
+    match intrinsic {
+        Some(IntrinsicSize::MinContent) => return Dimension::min_content(),
+        Some(IntrinsicSize::MaxContent) => return Dimension::max_content(),
+        Some(IntrinsicSize::FitContent) => return Dimension::fit_content(),
+        Some(IntrinsicSize::Auto) | None => {}
+    }
+    opt_dim_pct(px, pct, z)
 }
 
 fn opt_dim_pct(px: Option<f32>, pct: Option<f32>, z: f32) -> Dimension {
@@ -189,38 +261,4 @@ fn opt_lpa_pct(px: Option<f32>, pct: Option<f32>, z: f32) -> LengthPercentageAut
         return percent(p);
     }
     px.filter(|x| x.is_finite()).map_or_else(auto, |x| length(x * z))
-}
-
-fn edges_lp(e: EdgeSizes, z: f32) -> Rect<LengthPercentage> {
-    Rect {
-        top: length(e.top * z),
-        right: length(e.right * z),
-        bottom: length(e.bottom * z),
-        left: length(e.left * z),
-    }
-}
-
-fn edges_lpa(e: EdgeSizes, z: f32) -> Rect<LengthPercentageAuto> {
-    Rect {
-        top: length(e.top * z),
-        right: length(e.right * z),
-        bottom: length(e.bottom * z),
-        left: length(e.left * z),
-    }
-}
-
-fn border_lp(b: &crate::ir::Borders, z: f32) -> Rect<LengthPercentage> {
-    let side = |s: &crate::ir::BorderSide| {
-        if s.style == LineStyle::None {
-            length(0.0)
-        } else {
-            length(s.width.max(0.0) * z)
-        }
-    };
-    Rect {
-        top: side(&b.top),
-        right: side(&b.right),
-        bottom: side(&b.bottom),
-        left: side(&b.left),
-    }
 }

@@ -130,6 +130,8 @@ fn mixed_borders_backdrop_blur_mask_and_overlay_scrollbar() {
     let mask = MaskSpec::LinearGradient(Gradient::Linear {
         angle_deg: 90.0,
         space: ColorSpace::Srgb,
+        hue_arc: rsswind::ir::HueArc::Shorter,
+        repeating: false,
         stops: vec![
             GradientStop {
                 color: Color::BLACK,
@@ -150,6 +152,7 @@ fn mixed_borders_backdrop_blur_mask_and_overlay_scrollbar() {
     let sb_style = ScrollbarStyle {
         width: ScrollbarWidth::Thin,
         thumb_color: Some(Color::from_srgb_u8(148, 163, 184, 220)),
+        hover_thumb_color: None,
         track_color: Some(Color::from_srgb_u8(30, 41, 59, 120)),
         gutter_stable: false,
     };

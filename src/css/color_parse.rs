@@ -169,7 +169,7 @@ fn parse_mix_stop(part: &str, current: Color) -> Option<(Color, Option<f32>)> {
     Some((super::color::parse_color(trimmed, current)?, None))
 }
 
-fn split_alpha(args: &str) -> Option<(Vec<&str>, f32)> {
+pub(super) fn split_alpha(args: &str) -> Option<(Vec<&str>, f32)> {
     if let Some((left, right)) = args.split_once('/') {
         let ch: Vec<&str> = left
             .split(|c: char| c.is_ascii_whitespace() || c == ',')
@@ -188,13 +188,17 @@ fn split_alpha(args: &str) -> Option<(Vec<&str>, f32)> {
     Some((parts, 1.0))
 }
 
-fn parse_percent_or_unit(token: &str, scale: f32) -> Option<f32> {
+pub(super) fn parse_percent_or_unit(token: &str, scale: f32) -> Option<f32> {
     let t = token.trim();
     if let Some(p) = t.strip_suffix('%') {
         Some((p.trim().parse::<f32>().ok()? / 100.0) * scale)
     } else {
         t.parse::<f32>().ok()
     }
+}
+
+pub(super) fn parse_angle_or_num(token: &str) -> Option<f32> {
+    parse_hue_deg(token)
 }
 
 fn parse_hue_deg(token: &str) -> Option<f32> {
@@ -242,7 +246,7 @@ pub(crate) fn split_top_level_commas(input: &str) -> Vec<String> {
     out
 }
 
-fn split_last_top_level_token(input: &str) -> Option<(&str, &str)> {
+pub(super) fn split_last_top_level_token(input: &str) -> Option<(&str, &str)> {
     let (mut depth, mut split_at) = (0_usize, None);
     for (idx, ch) in input.char_indices() {
         match ch {
@@ -256,28 +260,4 @@ fn split_last_top_level_token(input: &str) -> Option<(&str, &str)> {
     Some((input[..idx].trim(), input[idx..].trim()))
 }
 
-pub(super) fn named_color(name: &str) -> Option<Color> {
-    let (r, g, b) = match name {
-        "black" => (0, 0, 0),
-        "white" => (255, 255, 255),
-        "red" => (255, 0, 0),
-        "green" => (0, 128, 0),
-        "lime" => (0, 255, 0),
-        "blue" => (0, 0, 255),
-        "yellow" => (255, 255, 0),
-        "cyan" | "aqua" => (0, 255, 255),
-        "magenta" | "fuchsia" => (255, 0, 255),
-        "gray" | "grey" => (128, 128, 128),
-        "silver" => (192, 192, 192),
-        "orange" => (255, 165, 0),
-        "purple" => (128, 0, 128),
-        "pink" => (255, 192, 203),
-        "rebeccapurple" => (102, 51, 153),
-        "navy" => (0, 0, 128),
-        "teal" => (0, 128, 128),
-        "maroon" => (128, 0, 0),
-        "olive" => (128, 128, 0),
-        _ => return None,
-    };
-    Some(Color::from_srgb_u8(r, g, b, 255))
-}
+pub(super) use super::color_names::named_color;

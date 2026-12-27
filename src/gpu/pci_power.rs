@@ -187,7 +187,7 @@ pub fn recommended_icd_hint_in(
         return None;
     };
     let mut vendors = Vec::new();
-    let mut discrete_active = false;
+    let mut active_vendors = Vec::new();
     for entry in entries.flatten() {
         let dir = entry.path();
         if !is_display_controller(&dir) {
@@ -195,14 +195,18 @@ pub fn recommended_icd_hint_in(
         }
         if let Some(vendor) = read_hex_u32(&dir.join("vendor")) {
             vendors.push(vendor);
-            if vendor == 0x10de
-                && fs::read_to_string(dir.join("power").join("runtime_status"))
-                    .is_ok_and(|s| s.trim() == "active")
+            if fs::read_to_string(dir.join("power").join("runtime_status"))
+                .is_ok_and(|s| s.trim() == "active")
             {
-                discrete_active = true;
+                active_vendors.push(vendor);
             }
         }
     }
+    let discrete_active = if vendors.contains(&0x10de) {
+        active_vendors.contains(&0x10de)
+    } else {
+        vendors.contains(&0x8086) && active_vendors.contains(&0x1002)
+    };
     if power == GpuPowerPreference::Auto && discrete_active {
         return None;
     }

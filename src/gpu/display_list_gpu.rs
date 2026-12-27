@@ -3,8 +3,8 @@
 use vello_gpu::kurbo::Affine;
 use vello_gpu::{Scene, TextureBindings};
 
+use super::display_list_gpu_encode::encode_commands;
 use super::display_list_gpu_helpers::run_render_pass;
-use super::display_list_gpu_text::encode_command;
 use super::readback::{checked_axis, create_offscreen_target, submit_and_readback_rgba8};
 use super::renderer::GpuRenderer;
 use crate::error::Result;
@@ -18,6 +18,9 @@ impl GpuRenderer {
         let count = register_font_bytes(&mut self.font_ctx, bytes);
         if count > 0 {
             self.text_cache.clear();
+            if let Some(s) = self.backdrop.as_mut() {
+                s.subpixel_cache.clear();
+            }
         }
         count
     }
@@ -34,7 +37,7 @@ impl GpuRenderer {
     ) -> Result<RenderedFrame> {
         let w = checked_axis(display_list.width, display_list.width, display_list.height)?;
         let h = checked_axis(display_list.height, display_list.width, display_list.height)?;
-        if super::display_list_gpu_backdrop::has_backdrop_blur(&display_list.commands) {
+        if super::display_list_gpu_backdrop::has_intermediate_pass(&display_list.commands) {
             return super::display_list_gpu_backdrop::render_with_backdrop_offscreen(
                 self,
                 w,
@@ -104,7 +107,7 @@ impl GpuRenderer {
         let tex_h = surface_texture.texture.height();
         let w = checked_axis(tex_w, tex_w, tex_h)?;
         let h = checked_axis(tex_h, tex_w, tex_h)?;
-        if super::display_list_gpu_backdrop::has_backdrop_blur(&display_list.commands) {
+        if super::display_list_gpu_backdrop::has_intermediate_pass(&display_list.commands) {
             return super::display_list_gpu_backdrop::render_with_backdrop_surface(
                 self,
                 w,
@@ -171,19 +174,17 @@ impl GpuRenderer {
             height: f32::from(height) / scale,
         };
         let mut layer_stack = Vec::new();
-        for cmd in &display_list.commands {
-            encode_command(
-                self,
-                cmd,
-                scale,
-                viewport,
-                fallback_clear,
-                &mut scene,
-                &mut clear,
-                &mut current_transform,
-                &mut layer_stack,
-            );
-        }
+        encode_commands(
+            self,
+            &display_list.commands,
+            scale,
+            viewport,
+            fallback_clear,
+            &mut scene,
+            &mut clear,
+            &mut current_transform,
+            &mut layer_stack,
+        );
         while let Some(frame) = layer_stack.pop() {
             for _ in 0..frame.pushed_layers {
                 scene.pop_layer();

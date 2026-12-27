@@ -15,6 +15,7 @@ pub struct PseudoState {
     pub active: bool,
     pub focused: bool,
     pub focus_visible: bool,
+    pub focus_within: bool,
     pub disabled: bool,
     pub checked: bool,
     pub group_hovered: bool,

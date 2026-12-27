@@ -5,7 +5,8 @@ use crate::ir::{Color, CornerRadii, ObjectFit, Rect, RgbaImage};
 use super::border::{intersect_pixel_bounds, rounded_rect_coverage};
 use super::color_math::{blend_pixel_linear, srgb_u8_to_linear};
 
-/// Paints an [`RgbaImage`] into `rect` with `object_fit`, rounded corners, and `clip`.
+/// Paints an [`RgbaImage`] into `rect` with `object_fit`, centered `[0.5, 0.5]` position,
+/// rounded corners, and `clip`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_image_rect(
     buf: &mut [u8],
@@ -15,6 +16,23 @@ pub fn paint_image_rect(
     radii: CornerRadii,
     image: &RgbaImage,
     object_fit: ObjectFit,
+    clip: Option<Rect>,
+) {
+    paint_image_rect_pos(buf, buf_w, buf_h, rect, radii, image, object_fit, [0.5, 0.5], clip);
+}
+
+/// Paints an [`RgbaImage`] into `rect` with `object_fit`, `object_position`, rounded corners, and
+/// `clip`.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_image_rect_pos(
+    buf: &mut [u8],
+    buf_w: u32,
+    buf_h: u32,
+    rect: Rect,
+    radii: CornerRadii,
+    image: &RgbaImage,
+    object_fit: ObjectFit,
+    object_position: [f32; 2],
     clip: Option<Rect>,
 ) {
     if image.width == 0 || image.height == 0 || rect.width <= 0.0 || rect.height <= 0.0 {
@@ -32,7 +50,8 @@ pub fn paint_image_rect(
     let Some((x0, y0, x1, y1)) = intersect_pixel_bounds(buf_w, buf_h, rect, clip) else {
         return;
     };
-    let (draw_rect, uv_rect) = resolve_object_fit(rect, image.width, image.height, object_fit);
+    let (draw_rect, uv_rect) =
+        resolve_object_fit_pos(rect, image.width, image.height, object_fit, object_position);
     if draw_rect.width <= 0.0 || draw_rect.height <= 0.0 {
         return;
     }
@@ -78,7 +97,7 @@ pub fn paint_image_rect(
     }
 }
 
-/// Computes `(destination_rect, [u0, v0, uw, vh])` for CSS `object-fit`.
+/// Computes `(destination_rect, [u0, v0, uw, vh])` for CSS `object-fit` centered at `[0.5, 0.5]`.
 #[must_use]
 pub fn resolve_object_fit(
     bounds: Rect,
@@ -86,8 +105,30 @@ pub fn resolve_object_fit(
     src_h: u32,
     fit: ObjectFit,
 ) -> (Rect, [f32; 4]) {
+    resolve_object_fit_pos(bounds, src_w, src_h, fit, [0.5, 0.5])
+}
+
+/// Computes `(destination_rect, [u0, v0, uw, vh])` for CSS `object-fit` + `object-position`.
+#[must_use]
+pub fn resolve_object_fit_pos(
+    bounds: Rect,
+    src_w: u32,
+    src_h: u32,
+    fit: ObjectFit,
+    position: [f32; 2],
+) -> (Rect, [f32; 4]) {
     #[allow(clippy::cast_precision_loss)]
     let (sw, sh) = (src_w.max(1) as f32, src_h.max(1) as f32);
+    let px = if position[0].is_finite() {
+        position[0].clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let py = if position[1].is_finite() {
+        position[1].clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
     let src_aspect = sw / sh;
     let dst_aspect = bounds.width / bounds.height.max(1e-4);
     match fit {
@@ -100,8 +141,8 @@ pub fn resolve_object_fit(
             };
             (
                 Rect {
-                    x: bounds.x + (bounds.width - w) * 0.5,
-                    y: bounds.y + (bounds.height - h) * 0.5,
+                    x: bounds.x + (bounds.width - w) * px,
+                    y: bounds.y + (bounds.height - h) * py,
                     width: w,
                     height: h,
                 },
@@ -114,7 +155,40 @@ pub fn resolve_object_fit(
             } else {
                 (1.0, src_aspect / dst_aspect)
             };
-            (bounds, [(1.0 - uw) * 0.5, (1.0 - vh) * 0.5, uw, vh])
+            (bounds, [(1.0 - uw) * px, (1.0 - vh) * py, uw, vh])
+        }
+        ObjectFit::None => {
+            let vis_w = bounds.width.min(sw);
+            let vis_h = bounds.height.min(sh);
+            let (dst_x, u0, uw) = if sw <= bounds.width {
+                (bounds.x + (bounds.width - sw) * px, 0.0, 1.0)
+            } else {
+                let frac = vis_w / sw;
+                (bounds.x, (1.0 - frac) * px, frac)
+            };
+            let (dst_y, v0, vh) = if sh <= bounds.height {
+                (bounds.y + (bounds.height - sh) * py, 0.0, 1.0)
+            } else {
+                let frac = vis_h / sh;
+                (bounds.y, (1.0 - frac) * py, frac)
+            };
+            (
+                Rect {
+                    x: dst_x,
+                    y: dst_y,
+                    width: vis_w,
+                    height: vis_h,
+                },
+                [u0, v0, uw, vh],
+            )
+        }
+        ObjectFit::ScaleDown => {
+            let chosen = if sw <= bounds.width && sh <= bounds.height {
+                ObjectFit::None
+            } else {
+                ObjectFit::Contain
+            };
+            resolve_object_fit_pos(bounds, src_w, src_h, chosen, [px, py])
         }
     }
 }
@@ -132,6 +206,10 @@ fn sample_nearest(image: &RgbaImage, tex_u: f32, tex_v: f32) -> Option<Color> {
     let idx = ((sy as u32 * image.width + sx as u32) * 4) as usize;
     let pixel = image.rgba.get(idx..idx + 4)?;
     (pixel[3] > 0).then(|| Color::from_srgb_u8(pixel[0], pixel[1], pixel[2], pixel[3]))
+}
+
+pub(super) fn sample_image_bilinear(image: &RgbaImage, u: f32, v: f32) -> Option<Color> {
+    sample_bilinear(image, u, v)
 }
 
 fn sample_bilinear(image: &RgbaImage, u: f32, v: f32) -> Option<Color> {

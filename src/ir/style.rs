@@ -1,127 +1,48 @@
-//! Layout mode enums and the unified [`ComputedStyle`] record.
+//! Unified [`ComputedStyle`] record combining layout, visual, effect, and typography state.
 
+pub use super::style_enums::{
+    AlignMode, AnimDirection, AnimFillMode, AnimPlayState, AnimationSpec, BoxSizing, ContainerType,
+    CursorKind, DisplayMode, FlexDirection, GridAutoFlow, GridSpan, GridTrack, IntrinsicSize,
+    JustifyMode, ObjectFit, OverflowMode, PositionMode, TransitionSpec, VerticalAlign, Visibility,
+};
 use super::{
-    Borders, BoxShadow, Color, CornerRadii, DropShadow, EdgeSizes, Gradient, MaskSpec, Outline,
-    ScrollbarStyle, TextAaMode, TextStyle, Transform2D,
+    AppearanceMode, BackgroundClip, BgAttachment, BgRepeat, BgSize, BlendMode, Borders, BoxShadow,
+    Color, CornerRadii, DropShadow, EdgeSizes, FilterOps, ForcedColorAdjust, Gradient,
+    MaskComposite, MaskMode, MaskSpec, Outline, OverscrollBehavior, ResizeMode, RingSpec,
+    ScrollBehavior, ScrollSnapAlign, ScrollSnapType, ScrollbarStyle, TextAaMode, TextStyle,
+    Transform2D, UserSelect, WillChange,
 };
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum DisplayMode {
-    #[default]
-    Block,
-    Flex,
-    Grid,
-    None,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum FlexDirection {
-    #[default]
-    Row,
-    Column,
-    RowReverse,
-    ColumnReverse,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum AlignMode {
-    #[default]
-    Stretch,
-    Start,
-    Center,
-    End,
-    Baseline,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum JustifyMode {
-    #[default]
-    Start,
-    Center,
-    End,
-    SpaceBetween,
-    SpaceAround,
-    SpaceEvenly,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum PositionMode {
-    #[default]
-    Static,
-    Relative,
-    Absolute,
-    Fixed,
-    Sticky,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum OverflowMode {
-    #[default]
-    Visible,
-    Hidden,
-    Scroll,
-    Auto,
-    Clip,
-}
-
-/// Container query containment type (`container-type`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum ContainerType {
-    #[default]
-    Normal,
-    InlineSize,
-    Size,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum BoxSizing {
-    #[default]
-    BorderBox,
-    ContentBox,
-}
-
-/// Replaced-element scaling mode (`object-fit`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum ObjectFit {
-    #[default]
-    Fill,
-    Contain,
-    Cover,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum CursorKind {
-    #[default]
-    Default,
-    Pointer,
-    Text,
-    NotAllowed,
-    Grab,
-    Grabbing,
-    EwResize,
-    NsResize,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct TransitionSpec {
-    pub property: String,
-    pub duration_ms: f32,
-    pub delay_ms: f32,
-    pub timing: String,
-}
-
-/// Fully resolved CSS + Tailwind v4.3.5 style properties for one node.
+/// Resolved style snapshot for `ComputedStyle` (`<= 300 LOC`).
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct ComputedStyle {
     pub display: DisplayMode,
     pub flex_direction: FlexDirection,
     pub flex_wrap: bool,
+    pub flex_wrap_reverse: bool,
     pub flex_grow: f32,
     pub flex_shrink: f32,
+    pub flex_basis: Option<f32>,
+    pub flex_basis_pct: Option<f32>,
+    pub flex_basis_intrinsic: Option<IntrinsicSize>,
     pub align_items: AlignMode,
+    pub align_self: Option<AlignMode>,
+    pub align_content: Option<JustifyMode>,
     pub justify_content: JustifyMode,
+    pub justify_items: Option<AlignMode>,
+    pub justify_self: Option<AlignMode>,
+    pub order: i32,
     pub grid_columns: u16,
+    pub grid_tracks_cols: Vec<GridTrack>,
+    pub grid_tracks_rows: Vec<GridTrack>,
+    pub grid_auto_columns: Vec<GridTrack>,
+    pub grid_auto_rows: Vec<GridTrack>,
+    pub grid_subgrid_cols: bool,
+    pub grid_subgrid_rows: bool,
+    pub grid_column: GridSpan,
+    pub grid_row: GridSpan,
+    pub grid_auto_flow: GridAutoFlow,
     pub gap: [f32; 2],
     pub box_sizing: BoxSizing,
     pub width: Option<f32>,
@@ -137,9 +58,17 @@ pub struct ComputedStyle {
     pub min_height_pct: Option<f32>,
     pub max_width_pct: Option<f32>,
     pub max_height_pct: Option<f32>,
+    pub width_intrinsic: Option<IntrinsicSize>,
+    pub height_intrinsic: Option<IntrinsicSize>,
+    pub min_width_intrinsic: Option<IntrinsicSize>,
+    pub max_width_intrinsic: Option<IntrinsicSize>,
+    pub min_height_intrinsic: Option<IntrinsicSize>,
+    pub max_height_intrinsic: Option<IntrinsicSize>,
     pub aspect_ratio: Option<f32>,
     pub padding: EdgeSizes,
     pub margin: EdgeSizes,
+    /// Per-edge `margin: auto` flags `[top, right, bottom, left]`.
+    pub margin_auto: [bool; 4],
     pub inset: [Option<f32>; 4],
     /// Percentage inset `[top, right, bottom, left]` as normalized fractions (`0.5` = `50%`).
     pub inset_pct: [Option<f32>; 4],
@@ -148,17 +77,44 @@ pub struct ComputedStyle {
     pub isolate: bool,
     pub overflow_x: OverflowMode,
     pub overflow_y: OverflowMode,
+    pub overscroll_x: OverscrollBehavior,
+    pub overscroll_y: OverscrollBehavior,
+    pub scroll_behavior: ScrollBehavior,
+    pub scroll_snap_type: ScrollSnapType,
+    pub scroll_snap_align: ScrollSnapAlign,
+    pub scroll_padding: EdgeSizes,
+    pub scroll_margin: EdgeSizes,
     pub background: Color,
+    pub background_clip: BackgroundClip,
+    pub bg_image_url: Option<String>,
+    pub bg_size: BgSize,
+    pub bg_position: [f32; 2],
+    pub bg_repeat: BgRepeat,
+    pub bg_origin: BackgroundClip,
+    pub bg_attachment: BgAttachment,
+    pub bg_blend_mode: BlendMode,
     pub gradients: Vec<Gradient>,
     pub borders: Borders,
     pub radii: CornerRadii,
     pub outline: Outline,
+    pub ring: Option<RingSpec>,
     pub box_shadows: Vec<BoxShadow>,
+    pub inset_shadows: Vec<BoxShadow>,
     pub drop_shadows: Vec<DropShadow>,
     pub opacity: f32,
     pub backdrop_blur: f32,
     pub blur: f32,
+    pub filters: FilterOps,
+    pub backdrop_filters: FilterOps,
+    pub mix_blend_mode: BlendMode,
     pub mask: MaskSpec,
+    pub mask_mode: MaskMode,
+    pub mask_size: BgSize,
+    pub mask_position: [f32; 2],
+    pub mask_repeat: BgRepeat,
+    pub mask_origin: BackgroundClip,
+    pub mask_clip: BackgroundClip,
+    pub mask_composite: MaskComposite,
     pub clip_rounded: Option<CornerRadii>,
     pub scrollbar: ScrollbarStyle,
     pub zoom: f32,
@@ -166,25 +122,67 @@ pub struct ComputedStyle {
     pub text: TextStyle,
     pub text_aa: TextAaMode,
     pub cursor: CursorKind,
+    pub visibility: Visibility,
     pub object_fit: ObjectFit,
+    pub object_position: [f32; 2],
+    pub vertical_align: VerticalAlign,
+    pub fill: Option<Color>,
+    pub stroke: Option<Color>,
+    pub stroke_width: Option<f32>,
+    pub caret_color: Option<Color>,
+    pub accent_color: Option<Color>,
+    pub selection_bg: Option<Color>,
+    pub selection_fg: Option<Color>,
+    pub color_scheme_dark: Option<bool>,
+    pub interpolate_size_keywords: bool,
+    pub field_sizing_content: bool,
+    pub sr_only: bool,
+    pub resize: ResizeMode,
+    pub user_select: UserSelect,
     pub user_select_none: bool,
+    pub text_indent: f32,
     pub pointer_events_none: bool,
     pub container_type: ContainerType,
     pub container_names: Vec<String>,
+    pub will_change: WillChange,
+    pub appearance: AppearanceMode,
+    pub forced_color_adjust: ForcedColorAdjust,
+    pub before_content: Option<String>,
+    pub after_content: Option<String>,
     pub transitions: Vec<TransitionSpec>,
+    pub animations: Vec<AnimationSpec>,
 }
 
 impl Default for ComputedStyle {
+    #[allow(clippy::too_many_lines)]
     fn default() -> Self {
         Self {
             display: DisplayMode::Block,
             flex_direction: FlexDirection::Row,
             flex_wrap: false,
+            flex_wrap_reverse: false,
             flex_grow: 0.0,
             flex_shrink: 1.0,
+            flex_basis: None,
+            flex_basis_pct: None,
+            flex_basis_intrinsic: None,
             align_items: AlignMode::Stretch,
+            align_self: None,
+            align_content: None,
             justify_content: JustifyMode::Start,
+            justify_items: None,
+            justify_self: None,
+            order: 0,
             grid_columns: 0,
+            grid_tracks_cols: Vec::new(),
+            grid_tracks_rows: Vec::new(),
+            grid_auto_columns: Vec::new(),
+            grid_auto_rows: Vec::new(),
+            grid_subgrid_cols: false,
+            grid_subgrid_rows: false,
+            grid_column: GridSpan::default(),
+            grid_row: GridSpan::default(),
+            grid_auto_flow: GridAutoFlow::Row,
             gap: [0.0, 0.0],
             box_sizing: BoxSizing::BorderBox,
             width: None,
@@ -199,9 +197,16 @@ impl Default for ComputedStyle {
             min_height_pct: None,
             max_width_pct: None,
             max_height_pct: None,
+            width_intrinsic: None,
+            height_intrinsic: None,
+            min_width_intrinsic: None,
+            max_width_intrinsic: None,
+            min_height_intrinsic: None,
+            max_height_intrinsic: None,
             aspect_ratio: None,
             padding: EdgeSizes::ZERO,
             margin: EdgeSizes::ZERO,
+            margin_auto: [false; 4],
             inset: [None; 4],
             inset_pct: [None; 4],
             position: PositionMode::Static,
@@ -209,17 +214,44 @@ impl Default for ComputedStyle {
             isolate: false,
             overflow_x: OverflowMode::Visible,
             overflow_y: OverflowMode::Visible,
+            overscroll_x: OverscrollBehavior::Auto,
+            overscroll_y: OverscrollBehavior::Auto,
+            scroll_behavior: ScrollBehavior::Auto,
+            scroll_snap_type: ScrollSnapType::None,
+            scroll_snap_align: ScrollSnapAlign::None,
+            scroll_padding: EdgeSizes::ZERO,
+            scroll_margin: EdgeSizes::ZERO,
             background: Color::TRANSPARENT,
+            background_clip: BackgroundClip::BorderBox,
+            bg_image_url: None,
+            bg_size: BgSize::Auto,
+            bg_position: [0.0, 0.0],
+            bg_repeat: BgRepeat::Repeat,
+            bg_origin: BackgroundClip::PaddingBox,
+            bg_attachment: BgAttachment::Scroll,
+            bg_blend_mode: BlendMode::Normal,
             gradients: Vec::new(),
             borders: Borders::default(),
             radii: CornerRadii::ZERO,
             outline: Outline::default(),
+            ring: None,
             box_shadows: Vec::new(),
+            inset_shadows: Vec::new(),
             drop_shadows: Vec::new(),
             opacity: 1.0,
             backdrop_blur: 0.0,
             blur: 0.0,
+            filters: FilterOps::default(),
+            backdrop_filters: FilterOps::default(),
+            mix_blend_mode: BlendMode::Normal,
             mask: MaskSpec::None,
+            mask_mode: MaskMode::Alpha,
+            mask_size: BgSize::Auto,
+            mask_position: [0.0, 0.0],
+            mask_repeat: BgRepeat::Repeat,
+            mask_origin: BackgroundClip::BorderBox,
+            mask_clip: BackgroundClip::BorderBox,
+            mask_composite: MaskComposite::Add,
             clip_rounded: None,
             scrollbar: ScrollbarStyle::default(),
             zoom: 1.0,
@@ -227,12 +259,35 @@ impl Default for ComputedStyle {
             text: TextStyle::default(),
             text_aa: TextAaMode::GrayscaleStemDarkened,
             cursor: CursorKind::Default,
+            visibility: Visibility::Visible,
             object_fit: ObjectFit::Fill,
+            object_position: [0.5, 0.5],
+            vertical_align: VerticalAlign::Baseline,
+            fill: None,
+            stroke: None,
+            stroke_width: None,
+            caret_color: None,
+            accent_color: None,
+            selection_bg: None,
+            selection_fg: None,
+            color_scheme_dark: None,
+            interpolate_size_keywords: false,
+            field_sizing_content: false,
+            sr_only: false,
+            resize: ResizeMode::None,
+            user_select: UserSelect::Auto,
             user_select_none: false,
+            text_indent: 0.0,
             pointer_events_none: false,
             container_type: ContainerType::Normal,
             container_names: Vec::new(),
+            will_change: WillChange::Auto,
+            appearance: AppearanceMode::Auto,
+            forced_color_adjust: ForcedColorAdjust::Auto,
+            before_content: None,
+            after_content: None,
             transitions: Vec::new(),
+            animations: Vec::new(),
         }
     }
 }

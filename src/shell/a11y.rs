@@ -1,8 +1,8 @@
-//! Accessibility tree model and optional `accesskit` 0.25 adapter bridge.
+//! Pure platform-agnostic accessibility tree model and action dispatcher.
 
 use std::collections::HashMap;
 
-use crate::ir::{DisplayMode, NodeId, OverflowMode, Rect, ResolvedNode};
+use crate::ir::{DisplayMode, NodeId, OverflowMode, Rect, ResolvedNode, Visibility};
 use crate::ui::{AppState, Node, NodeKind, Role};
 
 /// Platform-agnostic accessibility node built from a UI [`Node`] and [`ResolvedNode`].
@@ -13,14 +13,28 @@ pub struct A11yNode {
     pub role: Role,
     pub name: Option<String>,
     pub value: Option<String>,
+    pub placeholder: Option<String>,
     pub bounds: Rect,
     pub children: Vec<NodeId>,
     pub focusable: bool,
     pub focused: bool,
     pub disabled: bool,
     pub checked: Option<bool>,
+    pub indeterminate: bool,
+    pub expanded: Option<bool>,
+    pub required: bool,
+    pub read_only: bool,
+    pub invalid: bool,
+    pub numeric_value: Option<(f32, f32)>,
+    pub text_selection: Option<(usize, usize)>,
     pub clickable: bool,
+    pub editable: bool,
     pub scrollable: bool,
+    pub horizontal_scrollable: bool,
+    pub scroll_x: f32,
+    pub scroll_x_max: f32,
+    pub scroll_y: f32,
+    pub scroll_y_max: f32,
 }
 
 /// Platform-agnostic accessibility tree snapshot.
@@ -32,11 +46,13 @@ pub struct A11yTree {
 }
 
 /// Normalized action outcome produced when dispatching an accessibility action request.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct A11yActionOutcome {
     pub clicked: Option<NodeId>,
     pub focused: Option<NodeId>,
     pub scroll_delta: Option<(NodeId, [f32; 2])>,
+    pub set_value: Option<(NodeId, String)>,
+    pub replace_selected_text: Option<(NodeId, String)>,
 }
 
 /// Builds a pure platform-agnostic accessibility tree from `root` and resolved layout output.
@@ -62,7 +78,9 @@ pub fn build_a11y_tree(
 }
 
 fn is_hidden(node_id: NodeId, by_id: &HashMap<NodeId, &ResolvedNode>) -> bool {
-    by_id.get(&node_id).is_some_and(|r| r.style.display == DisplayMode::None)
+    by_id.get(&node_id).is_some_and(|r| {
+        r.style.display == DisplayMode::None || r.style.visibility == Visibility::Hidden
+    })
 }
 
 fn collect_a11y(
@@ -78,12 +96,42 @@ fn collect_a11y(
     let disabled = parent_disabled || node.disabled;
     let resolved = by_id.get(&node.node_id).copied();
     let bounds = resolved.map_or(Rect::ZERO, |r| r.bounds);
-    let scrollable = resolved.is_some_and(|r| {
-        matches!(r.style.overflow_y, OverflowMode::Scroll | OverflowMode::Auto)
-            || matches!(r.style.overflow_x, OverflowMode::Scroll | OverflowMode::Auto)
-    });
+    let scrollable = resolved
+        .is_some_and(|r| matches!(r.style.overflow_y, OverflowMode::Scroll | OverflowMode::Auto));
+    let horizontal_scrollable = resolved
+        .is_some_and(|r| matches!(r.style.overflow_x, OverflowMode::Scroll | OverflowMode::Auto));
+    let (scroll_x, scroll_y, max_scroll_x, max_scroll_y) =
+        resolved.map_or((0.0, 0.0, 0.0, 0.0), |r| {
+            (
+                r.scroll_offset[0],
+                r.scroll_offset[1],
+                (r.content_size[0] - r.bounds.width).max(0.0),
+                (r.content_size[1] - r.bounds.height).max(0.0),
+            )
+        });
     let focusable = !disabled && node.tab_index.is_some_and(|idx| idx >= 0);
-    let clickable = !disabled && (node.on_click.is_some() || node.role == Role::Button);
+    let clickable = !disabled
+        && (node.on_click.is_some()
+            || matches!(node.role, Role::Button | Role::CheckBox | Role::Radio));
+    let editable = !disabled && !node.read_only && node.kind == NodeKind::Input;
+    let text_selection = (node.kind == NodeKind::Input).then(|| {
+        let clamp_chars = |byte: usize| {
+            let mut idx = byte.min(node.value.len());
+            while idx > 0 && !node.value.is_char_boundary(idx) {
+                idx -= 1;
+            }
+            node.value[..idx].chars().count()
+        };
+        let focus = clamp_chars(node.caret);
+        let anchor = node.selection.map_or(focus, |(a, b)| {
+            if clamp_chars(b) == focus {
+                clamp_chars(a)
+            } else {
+                clamp_chars(b)
+            }
+        });
+        (anchor, focus)
+    });
     let name = node
         .label
         .clone()
@@ -105,14 +153,28 @@ fn collect_a11y(
         role: node.role,
         name,
         value,
+        placeholder: node.placeholder.clone(),
         bounds,
         children,
         focusable,
         focused: focused == Some(node.node_id),
         disabled,
         checked: node.checked,
+        indeterminate: node.indeterminate,
+        expanded: node.expanded,
+        required: node.required,
+        read_only: node.read_only,
+        invalid: node.invalid,
+        numeric_value: node.progress_value.map(|v| (v, node.progress_max)),
+        text_selection,
         clickable,
-        scrollable,
+        editable,
+        scrollable: scrollable || horizontal_scrollable,
+        horizontal_scrollable,
+        scroll_x,
+        scroll_x_max: max_scroll_x,
+        scroll_y,
+        scroll_y_max: max_scroll_y,
     });
     for child in &node.children {
         collect_a11y(child, by_id, focused, disabled, out);
@@ -127,6 +189,15 @@ pub fn apply_a11y_outcome(app: &mut AppState, outcome: A11yActionOutcome) -> boo
     if let Some(id) = outcome.focused {
         app.set_focus(Some(id), true);
         changed = true;
+    }
+    if let Some((id, val)) = outcome.set_value {
+        changed |= app.set_node_value(id, &val).needs_redraw;
+    }
+    if let Some((id, text)) = outcome.replace_selected_text {
+        if app.focused() != Some(id) {
+            app.set_focus(Some(id), true);
+        }
+        changed |= app.insert_text(&text).needs_redraw;
     }
     if let Some(id) = outcome.clicked {
         changed |= app.activate_node(id).needs_redraw;
@@ -150,142 +221,4 @@ pub fn dispatch_a11y_click(tree: &A11yTree, target: NodeId) -> A11yActionOutcome
         clicked: Some(target),
         ..A11yActionOutcome::default()
     }
-}
-
-/// Maps a semantic [`Role`] to `accesskit::Role`.
-#[cfg(feature = "shell")]
-#[must_use]
-pub const fn to_accesskit_role(role: Role) -> accesskit::Role {
-    match role {
-        Role::GenericContainer => accesskit::Role::GenericContainer,
-        Role::Window => accesskit::Role::Window,
-        Role::Group => accesskit::Role::Group,
-        Role::Label => accesskit::Role::Label,
-        Role::Button => accesskit::Role::Button,
-        Role::TextInput => accesskit::Role::TextInput,
-        Role::ScrollView => accesskit::Role::ScrollView,
-        Role::List => accesskit::Role::List,
-        Role::ListItem => accesskit::Role::ListItem,
-        Role::Table => accesskit::Role::Table,
-        Role::Row => accesskit::Role::Row,
-        Role::Cell => accesskit::Role::Cell,
-        Role::TabList => accesskit::Role::TabList,
-        Role::Tab => accesskit::Role::Tab,
-        Role::TabPanel => accesskit::Role::TabPanel,
-        Role::Dialog => accesskit::Role::Dialog,
-        Role::Menu => accesskit::Role::Menu,
-        Role::MenuItem => accesskit::Role::MenuItem,
-        Role::CheckBox => accesskit::Role::CheckBox,
-    }
-}
-
-/// Converts a pure [`A11yTree`] snapshot into an `accesskit::TreeUpdate`.
-#[cfg(feature = "shell")]
-#[must_use]
-pub fn to_accesskit_update(tree: &A11yTree) -> accesskit::TreeUpdate {
-    let nodes = tree
-        .nodes
-        .iter()
-        .map(|item| {
-            let mut ak = accesskit::Node::new(to_accesskit_role(item.role));
-            if let Some(name) = &item.name {
-                ak.set_label(name.clone());
-            }
-            if let Some(value) = &item.value
-                && item.role == Role::TextInput
-            {
-                ak.set_value(value.clone());
-            }
-            ak.set_bounds(accesskit::Rect {
-                x0: f64::from(item.bounds.x),
-                y0: f64::from(item.bounds.y),
-                x1: f64::from(item.bounds.x + item.bounds.width.max(0.0)),
-                y1: f64::from(item.bounds.y + item.bounds.height.max(0.0)),
-            });
-            ak.set_children(
-                item.children.iter().map(|id| accesskit::NodeId(id.0)).collect::<Vec<_>>(),
-            );
-            if item.focusable {
-                ak.add_action(accesskit::Action::Focus);
-            }
-            if item.clickable {
-                ak.add_action(accesskit::Action::Click);
-            }
-            if item.scrollable {
-                ak.add_action(accesskit::Action::ScrollUp);
-                ak.add_action(accesskit::Action::ScrollDown);
-            }
-            if item.disabled {
-                ak.set_disabled();
-            }
-            if let Some(checked) = item.checked {
-                ak.set_toggled(if checked {
-                    accesskit::Toggled::True
-                } else {
-                    accesskit::Toggled::False
-                });
-            }
-            (accesskit::NodeId(item.id.0), ak)
-        })
-        .collect();
-
-    let mut info = accesskit::TreeInfo::new(accesskit::NodeId(tree.root.0));
-    info.toolkit_name = Some("rsswind".to_owned());
-    info.toolkit_version = Some(env!("CARGO_PKG_VERSION").to_owned());
-    accesskit::TreeUpdate {
-        nodes,
-        tree: Some(info),
-        tree_id: accesskit::TreeId::ROOT,
-        focus: accesskit::NodeId(tree.focus.0),
-    }
-}
-
-/// Translates an `accesskit::ActionRequest` into a normalized [`A11yActionOutcome`].
-#[cfg(feature = "shell")]
-#[must_use]
-pub fn dispatch_accesskit_action(
-    tree: &A11yTree,
-    request: &accesskit::ActionRequest,
-) -> A11yActionOutcome {
-    let target = NodeId(request.target_node.0);
-    let Some(node) = tree.nodes.iter().find(|n| n.id == target) else {
-        return A11yActionOutcome::default();
-    };
-    if node.disabled {
-        return A11yActionOutcome::default();
-    }
-    match request.action {
-        accesskit::Action::Click => dispatch_a11y_click(tree, target),
-        accesskit::Action::Focus if node.focusable => A11yActionOutcome {
-            focused: Some(target),
-            ..A11yActionOutcome::default()
-        },
-        accesskit::Action::ScrollDown if node.scrollable => A11yActionOutcome {
-            scroll_delta: Some((target, [0.0, 48.0])),
-            ..A11yActionOutcome::default()
-        },
-        accesskit::Action::ScrollUp if node.scrollable => A11yActionOutcome {
-            scroll_delta: Some((target, [0.0, -48.0])),
-            ..A11yActionOutcome::default()
-        },
-        _ => A11yActionOutcome::default(),
-    }
-}
-
-/// Builds `winit` window attributes initialized with `with_visible(false)`.
-///
-/// AccessKit requires attaching `accesskit_winit::Adapter` before the window is first shown
-/// (particularly enforced on macOS, where creating the adapter after showing panics).
-/// Call `window.set_visible(true)` only after creating the adapter.
-#[cfg(feature = "shell")]
-#[must_use]
-pub fn window_attributes_for_accesskit(
-    title: &str,
-    logical_width: f64,
-    logical_height: f64,
-) -> winit::window::WindowAttributes {
-    winit::window::Window::default_attributes()
-        .with_title(title)
-        .with_inner_size(winit::dpi::LogicalSize::new(logical_width, logical_height))
-        .with_visible(false)
 }

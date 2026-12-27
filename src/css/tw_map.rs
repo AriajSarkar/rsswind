@@ -2,25 +2,26 @@
 
 use std::collections::BTreeMap;
 
-use crate::ir::{
-    BoxShadow, Color, ComputedStyle, Diagnostic, LineStyle, ObjectFit, OverflowWrap, TextAlign,
-    TextOverflow, WhiteSpace,
-};
+use crate::ir::{Color, ComputedStyle, Diagnostic, LineStyle, MaskMode, UserSelect};
 
-use super::color::parse_color_with_vars;
+use super::color_relative::parse_color_in_scheme;
 use super::effects_parse::{
-    parse_backdrop_blur, parse_box_shadows, parse_filter, parse_font_features, parse_text_shadows,
-    parse_transform,
+    parse_box_shadows, parse_filter_full, parse_text_shadows, parse_transform,
 };
 use super::gradient_parse::{parse_gradient, parse_mask};
 use super::palette::resolve_vars_cow;
+use super::tw_map_anim::{apply_animation_decl, apply_transition_longhand};
 use super::tw_map_box::{
     BORDER_BOTTOM, BORDER_LEFT, BORDER_RIGHT, BORDER_TOP, apply_border_or_outline,
 };
+use super::tw_map_ext::parse_filter_ops;
 use super::tw_map_layout::apply_layout_decl;
 use super::tw_map_misc::{
-    apply_transition_duration, parse_cursor, parse_font_weight, parse_transitions, push_unsupported,
+    apply_transition_duration, parse_cursor, parse_transitions, push_unsupported,
 };
+use super::tw_map_scroll::apply_box_and_text_fx;
+pub use super::tw_map_scroll::apply_tw_ring;
+use super::tw_map_text::{apply_text_decl, apply_text_decoration_decl};
 use super::units::{UnitContext, parse_length, parse_number};
 
 /// Applies a single resolved CSS declaration onto `style`, emitting explicit diagnostics on error.
@@ -33,10 +34,11 @@ pub fn apply_declaration(
     rtl: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let _ = apply_decl_tracked(style, property, raw_value, vars, ctx, rtl, diagnostics);
+    let _ = apply_decl_tracked(style, property, raw_value, vars, ctx, rtl, false, diagnostics);
 }
 
 /// Applies one declaration and returns the bitmask of border sides with explicit color.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_decl_tracked(
     style: &mut ComputedStyle,
     property: &str,
@@ -44,6 +46,7 @@ pub(super) fn apply_decl_tracked(
     vars: &BTreeMap<String, String>,
     ctx: UnitContext,
     rtl: bool,
+    prefers_dark: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> u8 {
     let prop = property.trim().to_ascii_lowercase();
@@ -60,7 +63,7 @@ pub(super) fn apply_decl_tracked(
             return 0;
         }
     }
-    match apply_visual_decl(style, &prop, val, vars, ctx, rtl) {
+    match apply_visual_decl(style, &prop, val, vars, ctx, rtl, prefers_dark) {
         Ok(mask) => mask,
         Err(msg) => {
             push_unsupported(diagnostics, property, raw_value, msg);
@@ -84,127 +87,6 @@ pub(super) fn apply_default_border_colors(style: &mut ComputedStyle, mask: u8) {
     }
 }
 
-/// Converts Tailwind `--tw-ring-width` / `--tw-ring-color` / `--tw-ring-offset-width` into shadows.
-pub fn apply_tw_ring(style: &mut ComputedStyle, vars: &BTreeMap<String, String>, ctx: UnitContext) {
-    let Some(width) = vars
-        .get("--tw-ring-width")
-        .and_then(|r| parse_length(&resolve_vars_cow(r, vars), ctx))
-        .filter(|w| *w > 0.0)
-    else {
-        return;
-    };
-    let color = vars
-        .get("--tw-ring-color")
-        .and_then(|c| parse_color_with_vars(c, style.text.color, vars))
-        .unwrap_or_else(|| Color::from_srgb_u8(59, 130, 246, 128));
-    let offset = vars
-        .get("--tw-ring-offset-width")
-        .and_then(|o| parse_length(&resolve_vars_cow(o, vars), ctx))
-        .unwrap_or(0.0);
-    if offset > 0.0 {
-        let offset_col = vars
-            .get("--tw-ring-offset-color")
-            .and_then(|c| parse_color_with_vars(c, Color::WHITE, vars))
-            .unwrap_or(Color::WHITE);
-        style.box_shadows.push(BoxShadow {
-            offset_x: 0.0,
-            offset_y: 0.0,
-            blur: 0.0,
-            spread: offset,
-            color: offset_col,
-            inset: false,
-        });
-    }
-    style.box_shadows.push(BoxShadow {
-        offset_x: 0.0,
-        offset_y: 0.0,
-        blur: 0.0,
-        spread: offset + width,
-        color,
-        inset: false,
-    });
-}
-
-fn apply_text_decl(
-    style: &mut ComputedStyle,
-    prop: &str,
-    val: &str,
-    ctx: UnitContext,
-) -> Result<bool, &'static str> {
-    match prop {
-        "font-size" => {
-            style.text.font_size = parse_length(val, ctx).ok_or("invalid font-size")?.max(1.0);
-        }
-        "font-weight" => style.text.font_weight = parse_font_weight(val).ok_or("invalid weight")?,
-        "font-style" => style.text.italic = val == "italic" || val.starts_with("oblique"),
-        "font-family" => style.text.font_family = Some(val.trim().to_owned()),
-        "font-variant-numeric" => {
-            if val.split_whitespace().any(|t| t == "tabular-nums")
-                && !style.text.features.iter().any(|(tag, _)| tag == b"tnum")
-            {
-                style.text.features.push((*b"tnum", 1));
-            }
-        }
-        "white-space" => {
-            style.text.white_space = match val {
-                "normal" => WhiteSpace::Normal,
-                "nowrap" => WhiteSpace::Nowrap,
-                "pre" => WhiteSpace::Pre,
-                _ => return Err("invalid white-space"),
-            };
-        }
-        "text-overflow" => {
-            style.text.text_overflow = match val {
-                "clip" => TextOverflow::Clip,
-                "ellipsis" => TextOverflow::Ellipsis,
-                _ => return Err("invalid text-overflow"),
-            };
-        }
-        "text-align" => {
-            style.text.text_align = match val {
-                "left" | "start" => TextAlign::Left,
-                "center" => TextAlign::Center,
-                "right" | "end" => TextAlign::Right,
-                _ => return Err("invalid text-align"),
-            };
-        }
-        "line-height" => {
-            style.text.line_height = if val == "normal" {
-                None
-            } else if let Some(n) = parse_number(val) {
-                Some(n * style.text.font_size)
-            } else {
-                Some(parse_length(val, ctx).ok_or("invalid line-height")?)
-            };
-        }
-        "letter-spacing" => {
-            style.text.letter_spacing = if val == "normal" {
-                0.0
-            } else {
-                parse_length(val, ctx).ok_or("invalid letter-spacing")?
-            };
-        }
-        "tab-size" => {
-            style.text.tab_size =
-                parse_number(val).or_else(|| parse_length(val, ctx)).ok_or("invalid tab-size")?;
-        }
-        "overflow-wrap" => {
-            style.text.overflow_wrap = match val {
-                "normal" => OverflowWrap::Normal,
-                "break-word" => OverflowWrap::BreakWord,
-                "anywhere" => OverflowWrap::Anywhere,
-                _ => return Err("invalid overflow-wrap"),
-            };
-        }
-        "font-feature-settings" => {
-            style.text.features =
-                parse_font_features(val).ok_or("invalid font-feature-settings")?;
-        }
-        _ => return Ok(false),
-    }
-    Ok(true)
-}
-
 fn apply_visual_decl(
     style: &mut ComputedStyle,
     prop: &str,
@@ -212,80 +94,149 @@ fn apply_visual_decl(
     vars: &BTreeMap<String, String>,
     ctx: UnitContext,
     rtl: bool,
+    prefers_dark: bool,
 ) -> Result<u8, &'static str> {
     if apply_text_decl(style, prop, val, ctx)? {
         return Ok(0);
     }
     let cur = style.text.color;
+    let dark = style.color_scheme_dark.unwrap_or(prefers_dark);
+    let col = |s: &str, msg: &'static str| parse_color_in_scheme(s, cur, vars, dark).ok_or(msg);
     match prop {
-        "background-color" => {
-            style.background = parse_color_with_vars(val, cur, vars).ok_or("invalid bg color")?;
+        "background-color" => style.background = col(val, "invalid bg color")?,
+        "background" => match parse_gradient(val, cur, vars) {
+            Some(g) => style.gradients = vec![g],
+            None => style.background = col(val, "invalid bg")?,
+        },
+        "background-image" if val == "none" => {
+            style.gradients.clear();
+            style.bg_image_url = None;
         }
-        "background" => {
-            if let Some(g) = parse_gradient(val, cur, vars) {
-                style.gradients = vec![g];
+        "background-image" => {
+            if let Some(url) = super::tw_map_phase8::extract_bg_url(val) {
+                style.bg_image_url = Some(url);
+                style.gradients.clear();
             } else {
-                style.background = parse_color_with_vars(val, cur, vars).ok_or("invalid bg")?;
+                style.gradients =
+                    vec![parse_gradient(val, cur, vars).ok_or("unsupported gradient")?];
             }
         }
-        "background-image" if val == "none" => style.gradients.clear(),
-        "background-image" => {
-            style.gradients = vec![parse_gradient(val, cur, vars).ok_or("unsupported gradient")?];
+        "background-clip" => {
+            style.background_clip =
+                super::tw_map_phase8::parse_bg_box(val).ok_or("invalid background-clip")?;
         }
-        "color" => {
-            style.text.color = parse_color_with_vars(val, cur, vars).ok_or("invalid color")?;
+        "color" => style.text.color = col(val, "invalid color")?,
+        "fill" => style.fill = (val != "none").then(|| col(val, "invalid fill")).transpose()?,
+        "stroke" => {
+            style.stroke = (val != "none").then(|| col(val, "invalid stroke")).transpose()?;
         }
-        "opacity" => style.opacity = parse_number(val).ok_or("invalid opacity")?.clamp(0.0, 1.0),
-        "user-select" => style.user_select_none = val == "none",
-        "pointer-events" => style.pointer_events_none = val == "none",
-        "object-fit" => {
-            style.object_fit = match val {
-                "fill" => ObjectFit::Fill,
-                "contain" => ObjectFit::Contain,
-                "cover" => ObjectFit::Cover,
-                _ => return Err("invalid object-fit"),
+        "stroke-width" => {
+            style.stroke_width = Some(parse_length(val, ctx).ok_or("invalid stroke-width")?);
+        }
+        "caret-color" => {
+            style.caret_color =
+                (val != "auto").then(|| col(val, "invalid caret-color")).transpose()?;
+        }
+        "accent-color" => {
+            style.accent_color =
+                (val != "auto").then(|| col(val, "invalid accent-color")).transpose()?;
+        }
+        "text-indent" => {
+            style.text_indent = parse_length(val, ctx).ok_or("invalid text-indent")?;
+        }
+        "color-scheme" => {
+            let l = val.to_ascii_lowercase();
+            style.color_scheme_dark = match (l.contains("dark"), l.contains("light")) {
+                (true, false) => Some(true),
+                (false, true) => Some(false),
+                _ => None,
             };
         }
+        "opacity" => style.opacity = parse_number(val).ok_or("invalid opacity")?.clamp(0.0, 1.0),
+        "user-select" => {
+            style.user_select = match val {
+                "auto" => UserSelect::Auto,
+                "none" => UserSelect::None,
+                "text" => UserSelect::Text,
+                "all" => UserSelect::All,
+                _ => return Err("invalid user-select"),
+            };
+            style.user_select_none = style.user_select == UserSelect::None;
+        }
+        "pointer-events" => style.pointer_events_none = val == "none",
+        _ if apply_text_decoration_decl(style, prop, val, cur, vars, ctx)?
+            || apply_box_and_text_fx(style, prop, val)?
+            || apply_effects_decl(style, prop, val, cur, vars, ctx)? => {}
+        _ => return apply_border_or_outline(style, prop, val, vars, ctx, rtl),
+    }
+    Ok(0)
+}
+
+fn apply_effects_decl(
+    style: &mut ComputedStyle,
+    prop: &str,
+    val: &str,
+    cur: Color,
+    vars: &BTreeMap<String, String>,
+    ctx: UnitContext,
+) -> Result<bool, &'static str> {
+    match prop {
         "text-shadow" => {
             style.text.shadows = parse_text_shadows(val, cur, vars, ctx).ok_or("invalid shadow")?;
         }
         "box-shadow" => {
-            style.box_shadows =
-                parse_box_shadows(val, cur, vars, ctx).ok_or("invalid box-shadow")?;
+            let shadows = parse_box_shadows(val, cur, vars, ctx).ok_or("invalid box-shadow")?;
+            style.inset_shadows = shadows.iter().copied().filter(|s| s.inset).collect();
+            style.box_shadows = shadows;
         }
         "filter" => {
-            let (blur, drops, ok) = parse_filter(val, cur, vars, ctx);
+            let (blur, drops, ops, ok) = parse_filter_full(val, cur, vars, ctx);
             if !ok {
                 return Err("unsupported filter function");
             }
             style.blur = blur;
             style.drop_shadows = drops;
+            style.filters = ops;
         }
         "backdrop-filter" => {
-            style.backdrop_blur = parse_backdrop_blur(val, ctx).ok_or("unsupported backdrop")?;
+            let ops = parse_filter_ops(val, ctx).ok_or("unsupported backdrop")?;
+            style.backdrop_blur = ops.blur;
+            style.backdrop_filters = ops;
         }
         "mask" | "mask-image" => {
             style.mask = parse_mask(val, cur, vars).ok_or("unsupported mask-image")?;
         }
+        "mask-mode" => {
+            style.mask_mode = match val {
+                "alpha" | "match-source" => MaskMode::Alpha,
+                "luminance" => MaskMode::Luminance,
+                _ => return Err("invalid mask-mode"),
+            };
+        }
         "transform" => {
-            style.transform = parse_transform(val, ctx).ok_or("unsupported transform")?;
+            let (ox, oy) = (style.transform.origin_x, style.transform.origin_y);
+            let persp = style.transform.perspective_px;
+            let mut tf = parse_transform(val, ctx).ok_or("unsupported transform")?;
+            tf.origin_x = ox;
+            tf.origin_y = oy;
+            if tf.perspective_px == 0.0 {
+                tf.perspective_px = persp;
+            }
+            style.transform = tf;
         }
         "cursor" => style.cursor = parse_cursor(val).ok_or("unsupported cursor")?,
         "transition" => style.transitions = parse_transitions(val)?,
         "transition-duration" => apply_transition_duration(style, val)?,
-        "animation"
-        | "animation-name"
-        | "transform-origin"
-        | "transition-property"
-        | "transition-timing-function"
-        | "text-decoration"
-        | "border-collapse"
-        | "table-layout"
-        | "vertical-align"
-        | "color-scheme"
-        | "-webkit-font-smoothing"
-        | "fill" => {}
-        _ => return apply_border_or_outline(style, prop, val, vars, ctx, rtl),
+        "border-collapse" | "table-layout" | "-webkit-font-smoothing" | "transition-behavior" => {}
+        _ => {
+            if super::tw_map_phase8::apply_phase8_decl(style, prop, val, ctx)?
+                || apply_animation_decl(style, prop, val)?
+                || apply_transition_longhand(style, prop, val)?
+            {
+                return Ok(true);
+            }
+            return Ok(false);
+        }
     }
-    Ok(0)
+    Ok(true)
 }

@@ -1,18 +1,17 @@
 //! `parley` → `vello_cpu` glyph shaping and rasterization into linear-light composited masks.
 
-use parley::{FontContext, LayoutContext, PositionedLayoutItem};
-use vello_cpu::color::{AlphaColor, Srgb};
-use vello_cpu::kurbo::Affine;
-use vello_cpu::peniko::ImageAlphaType;
-use vello_cpu::{Glyph, Pixmap, RenderContext, Resources};
+use parley::{FontContext, LayoutContext};
 
 use crate::ir::{Rect, TextAaMode, TextAlign, TextStyle, WhiteSpace};
-use crate::layout::text::{TextDirection, resolve_text_layout, sanitize_dpi_scale};
+use crate::layout::text::{TextDirection, resolve_text_layout_with_indent, sanitize_dpi_scale};
 
+pub use super::bg_image::render_bg_clipped_text_physical;
 pub use super::text_blend::{
     apply_stem_darkening, blend_glyph_coverage_linear, blend_glyph_lcd_linear, composite_text_mask,
     linear_luminance, stem_darkening_gain,
 };
+use super::text_deco::paint_text_decorations;
+use super::text_paint_branches::{paint_gray_text_branch, paint_lcd_text_branch};
 
 /// Shapes `text` with `parley` at `1.0x` scale, rasterizes glyphs via `vello_cpu`, and composites
 /// onto `buf` with linear-light gamma blending and stem darkening.
@@ -37,6 +36,7 @@ pub fn render_styled_text(
         text,
         style,
         aa_mode,
+        0.0,
         clip,
         font_ctx,
         layout_ctx,
@@ -63,8 +63,8 @@ pub fn render_styled_text_scaled(
     direction: TextDirection,
 ) {
     render_text_impl(
-        buf, buf_w, buf_h, bounds, text, style, aa_mode, clip, font_ctx, layout_ctx, dpi_scale,
-        direction, false,
+        buf, buf_w, buf_h, bounds, text, style, aa_mode, 0.0, clip, font_ctx, layout_ctx,
+        dpi_scale, direction, false,
     );
 }
 
@@ -79,6 +79,7 @@ pub fn render_styled_text_physical(
     text: &str,
     style: &TextStyle,
     aa_mode: TextAaMode,
+    text_indent: f32,
     clip: Option<Rect>,
     font_ctx: &mut FontContext,
     layout_ctx: &mut LayoutContext<()>,
@@ -86,12 +87,24 @@ pub fn render_styled_text_physical(
     direction: TextDirection,
 ) {
     render_text_impl(
-        buf, buf_w, buf_h, bounds, text, style, aa_mode, clip, font_ctx, layout_ctx, dpi_scale,
-        direction, true,
+        buf,
+        buf_w,
+        buf_h,
+        bounds,
+        text,
+        style,
+        aa_mode,
+        text_indent,
+        clip,
+        font_ctx,
+        layout_ctx,
+        dpi_scale,
+        direction,
+        true,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn render_text_impl(
     buf: &mut [u8],
     buf_w: u32,
@@ -100,6 +113,7 @@ fn render_text_impl(
     text: &str,
     style: &TextStyle,
     aa_mode: TextAaMode,
+    text_indent: f32,
     clip: Option<Rect>,
     font_ctx: &mut FontContext,
     layout_ctx: &mut LayoutContext<()>,
@@ -121,16 +135,112 @@ fn render_text_impl(
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let mh = (bounds.height * target_scale).ceil().clamp(1.0, f32::from(u16::MAX)) as u16;
 
-    let layout = resolve_text_layout(font_ctx, layout_ctx, text, style, bounds, direction, scale);
+    let layout = resolve_text_layout_with_indent(
+        font_ctx,
+        layout_ctx,
+        text,
+        style,
+        bounds,
+        direction,
+        scale,
+        text_indent,
+    );
     let inv = 1.0 / scale;
     let layout_w = layout.width() * inv;
     let layout_h = layout.height() * inv;
     let line_count = layout.lines().count();
+    let (manual_x_offset, per_line_align, y_offset) =
+        compute_text_offsets(layout_w, layout_h, bounds, style, line_count);
+    let (trim_top, _) =
+        crate::layout::compute_text_box_trim(&layout, style.text_box_trim, style.text_box_edge);
+    let y_offset = y_offset - trim_top * inv;
 
-    let manual_x_offset = if matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
+    let (ox, oy) = scaled_origin(bounds, target_scale);
+    let scaled_clip = scale_opt_clip(clip, scale, physical_target);
+    let shift = (manual_x_offset * scale, y_offset * scale);
+    let (line_offsets, glyph_mask) = if aa_mode == TextAaMode::LcdSubpixelOpaque {
+        paint_lcd_text_branch(
+            buf,
+            buf_w,
+            buf_h,
+            &layout,
+            mw,
+            mh,
+            bounds,
+            style,
+            scale,
+            physical_target,
+            per_line_align,
+            shift.0,
+            shift.1,
+            ox,
+            oy,
+            target_scale,
+            scaled_clip,
+        )
+    } else {
+        paint_gray_text_branch(
+            buf,
+            buf_w,
+            buf_h,
+            &layout,
+            mw,
+            mh,
+            bounds,
+            style,
+            aa_mode,
+            scale,
+            physical_target,
+            per_line_align,
+            shift.0,
+            shift.1,
+            ox,
+            oy,
+            target_scale,
+            scaled_clip,
+        )
+    };
+    if style.decoration_line != 0 {
+        let deco_scale = if physical_target {
+            1.0
+        } else {
+            inv
+        };
+        let scaled_offsets: Vec<(f32, f32)> = line_offsets
+            .iter()
+            .map(|&(dx, dy)| (dx * deco_scale, dy * deco_scale))
+            .collect();
+        paint_text_decorations(
+            buf,
+            buf_w,
+            buf_h,
+            bounds.x * target_scale,
+            bounds.y * target_scale,
+            &layout,
+            &scaled_offsets,
+            style,
+            deco_scale,
+            target_scale,
+            scaled_clip,
+            Some((&glyph_mask, ox, oy, u32::from(mw), u32::from(mh))),
+        );
+    }
+}
+
+pub(super) fn compute_text_offsets(
+    layout_w: f32,
+    layout_h: f32,
+    bounds: Rect,
+    style: &TextStyle,
+    line_count: usize,
+) -> (f32, bool, f32) {
+    let per_line_align = matches!(style.white_space, WhiteSpace::Pre) && line_count > 1;
+    let manual_x_offset = if matches!(style.white_space, WhiteSpace::Nowrap)
+        || (matches!(style.white_space, WhiteSpace::Pre) && !per_line_align)
+    {
         let free = (bounds.width - layout_w).max(0.0);
         match style.text_align {
-            TextAlign::Left => 0.0,
+            TextAlign::Left | TextAlign::Justify => 0.0,
             TextAlign::Center => free * 0.5,
             TextAlign::Right => free,
         }
@@ -142,50 +252,16 @@ fn render_text_impl(
     } else {
         0.0
     };
+    (manual_x_offset, per_line_align, y_offset)
+}
 
-    let mut ctx = RenderContext::new(mw, mh);
-    let mut resources = Resources::new();
-    ctx.set_paint(AlphaColor::<Srgb>::from_rgba8(255, 255, 255, 255));
-    if !physical_target && (scale - 1.0).abs() > f32::EPSILON {
-        ctx.set_transform(Affine::scale(f64::from(inv)));
-    }
-    let shift_x = manual_x_offset * scale;
-    let shift_y = y_offset * scale;
+#[allow(clippy::cast_possible_truncation)]
+fn scaled_origin(bounds: Rect, target_scale: f32) -> (i32, i32) {
+    ((bounds.x * target_scale).round() as i32, (bounds.y * target_scale).round() as i32)
+}
 
-    for line in layout.lines() {
-        for item in line.items() {
-            let PositionedLayoutItem::GlyphRun(run) = item else {
-                continue;
-            };
-            let run_ref = run.run();
-            let glyphs = run.positioned_glyphs().map(|g| Glyph {
-                id: g.id,
-                x: g.x + shift_x,
-                y: g.y + shift_y,
-            });
-            let coords: Vec<i16> =
-                run_ref.normalized_coords().iter().map(|c| c.to_bits()).collect();
-            let mut gb = ctx
-                .glyph_run(&mut resources, run_ref.font())
-                .font_size(run_ref.font_size())
-                .hint(true)
-                .normalized_coords(&coords);
-            if let Some(skew) = run_ref.synthesis().skew() {
-                gb = gb.glyph_transform(Affine::skew(f64::from(skew.tan()), 0.0));
-            }
-            let _ = gb.fill_glyphs(glyphs);
-        }
-    }
-
-    ctx.flush();
-    let mut pixmap = Pixmap::new(mw, mh);
-    ctx.render(&mut pixmap, &mut resources);
-    let rgba = pixmap.take_rgba8(ImageAlphaType::Alpha);
-    let mask: Vec<u8> = rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
-    #[allow(clippy::cast_possible_truncation)]
-    let (ox, oy) =
-        ((bounds.x * target_scale).round() as i32, (bounds.y * target_scale).round() as i32);
-    let scaled_clip = if physical_target {
+fn scale_opt_clip(clip: Option<Rect>, scale: f32, physical_target: bool) -> Option<Rect> {
+    if physical_target {
         clip.map(|c| Rect {
             x: c.x * scale,
             y: c.y * scale,
@@ -194,20 +270,5 @@ fn render_text_impl(
         })
     } else {
         clip
-    };
-    composite_text_mask(
-        buf,
-        buf_w,
-        buf_h,
-        ox,
-        oy,
-        &mask,
-        u32::from(mw),
-        u32::from(mh),
-        style.color,
-        style.font_size * target_scale,
-        aa_mode,
-        &style.shadows,
-        scaled_clip,
-    );
+    }
 }

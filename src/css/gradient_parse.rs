@@ -2,14 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use crate::ir::{Color, ColorSpace, Gradient, GradientStop, MaskSpec};
+use crate::ir::{Color, ColorSpace, Gradient, GradientStop, HueArc, MaskSpec};
 
-use super::color::parse_color_with_vars;
+use super::color::{HueInterpolation, parse_color_with_vars};
 use super::color_parse::{parse_mix_space, split_fn_call, split_top_level_commas};
 use super::effects_parse::split_top_level_ws;
 use super::units::parse_angle_deg;
 
-/// Parses a CSS `linear-gradient`, `radial-gradient`, or `conic-gradient`.
+/// Parses a CSS `linear-gradient`, `radial-gradient`, `conic-gradient`, or `repeating-*` variant.
 #[must_use]
 pub fn parse_gradient(
     input: &str,
@@ -21,10 +21,14 @@ pub fn parse_gradient(
     if parts.is_empty() {
         return None;
     }
-    match name.to_ascii_lowercase().as_str() {
-        "linear-gradient" => parse_linear(&parts, current, vars),
-        "radial-gradient" => parse_radial(&parts, current, vars),
-        "conic-gradient" => parse_conic(&parts, current, vars),
+    let lower = name.to_ascii_lowercase();
+    let (base, repeating) = lower
+        .strip_prefix("repeating-")
+        .map_or((lower.as_str(), false), |stripped| (stripped, true));
+    match base {
+        "linear-gradient" => parse_linear(&parts, current, vars, repeating),
+        "radial-gradient" => parse_radial(&parts, current, vars, repeating),
+        "conic-gradient" => parse_conic(&parts, current, vars, repeating),
         _ => None,
     }
 }
@@ -57,8 +61,10 @@ fn parse_linear(
     parts: &[String],
     current: Color,
     vars: &BTreeMap<String, String>,
+    repeating: bool,
 ) -> Option<Gradient> {
-    let (mut angle_deg, mut space, mut idx) = (180.0_f32, ColorSpace::Srgb, 0_usize);
+    let (mut angle_deg, mut space, mut hue_arc, mut idx) =
+        (180.0_f32, ColorSpace::Srgb, HueArc::Shorter, 0_usize);
     if let Some(first) = parts.first() {
         let (dir_part, sp) = extract_space(first);
         let lower = dir_part.trim().to_ascii_lowercase();
@@ -77,8 +83,9 @@ fn parse_linear(
             if let Some(v) = angle {
                 angle_deg = v;
             }
-            if let Some(s) = sp {
+            if let Some((s, h)) = sp {
                 space = s;
+                hue_arc = h;
             }
             idx = 1;
         }
@@ -86,6 +93,8 @@ fn parse_linear(
     Some(Gradient::Linear {
         angle_deg,
         space,
+        hue_arc,
+        repeating,
         stops: parse_stops(&parts[idx..], current, vars)?,
     })
 }
@@ -94,8 +103,10 @@ fn parse_radial(
     parts: &[String],
     current: Color,
     vars: &BTreeMap<String, String>,
+    repeating: bool,
 ) -> Option<Gradient> {
-    let (mut center, mut radius, mut space, mut idx) = ([0.5_f32; 2], 0.5_f32, ColorSpace::Srgb, 0);
+    let (mut center, mut radius, mut radial_circle, mut space, mut hue_arc, mut idx) =
+        ([0.5_f32; 2], 0.5_f32, false, ColorSpace::Srgb, HueArc::Shorter, 0);
     if let Some(first) = parts.first() {
         let (head, sp) = extract_space(first);
         let lower = head.trim().to_ascii_lowercase();
@@ -104,8 +115,12 @@ fn parse_radial(
             || lower.contains("ellipse")
             || lower.contains("at ")
         {
-            if let Some(s) = sp {
+            if let Some((s, h)) = sp {
                 space = s;
+                hue_arc = h;
+            }
+            if lower.contains("circle") {
+                radial_circle = true;
             }
             if let Some((_, pos)) = lower.split_once("at ") {
                 center = parse_center_pair(pos);
@@ -119,7 +134,10 @@ fn parse_radial(
     Some(Gradient::Radial {
         center,
         radius,
+        radial_circle,
         space,
+        hue_arc,
+        repeating,
         stops: parse_stops(&parts[idx..], current, vars)?,
     })
 }
@@ -128,15 +146,17 @@ fn parse_conic(
     parts: &[String],
     current: Color,
     vars: &BTreeMap<String, String>,
+    repeating: bool,
 ) -> Option<Gradient> {
-    let (mut from_angle_deg, mut center, mut space, mut idx) =
-        (0.0_f32, [0.5_f32; 2], ColorSpace::Srgb, 0);
+    let (mut from_angle_deg, mut center, mut space, mut hue_arc, mut idx) =
+        (0.0_f32, [0.5_f32; 2], ColorSpace::Srgb, HueArc::Shorter, 0);
     if let Some(first) = parts.first() {
         let (head, sp) = extract_space(first);
         let lower = head.trim().to_ascii_lowercase();
         if sp.is_some() || lower.starts_with("from ") || lower.contains("at ") {
-            if let Some(s) = sp {
+            if let Some((s, h)) = sp {
                 space = s;
+                hue_arc = h;
             }
             let (before_at, at_part) = match lower.split_once("at ") {
                 Some((a, b)) => (a.trim(), Some(b.trim())),
@@ -157,16 +177,24 @@ fn parse_conic(
         from_angle_deg,
         center,
         space,
+        hue_arc,
+        repeating,
         stops: parse_stops(&parts[idx..], current, vars)?,
     })
 }
 
-fn extract_space(prelude: &str) -> (&str, Option<ColorSpace>) {
+fn extract_space(prelude: &str) -> (&str, Option<(ColorSpace, HueArc)>) {
     let lower = prelude.to_ascii_lowercase();
     if let Some(pos) = lower.find("in ")
-        && let Some((space, _)) = parse_mix_space(prelude[pos..].trim())
+        && let Some((space, hue)) = parse_mix_space(prelude[pos..].trim())
     {
-        return (prelude[..pos].trim(), Some(space));
+        let arc = match hue {
+            HueInterpolation::Shorter => HueArc::Shorter,
+            HueInterpolation::Longer => HueArc::Longer,
+            HueInterpolation::Increasing => HueArc::Increasing,
+            HueInterpolation::Decreasing => HueArc::Decreasing,
+        };
+        return (prelude[..pos].trim(), Some((space, arc)));
     }
     (prelude.trim(), None)
 }

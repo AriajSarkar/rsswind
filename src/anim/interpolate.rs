@@ -1,9 +1,8 @@
 //! Typed animation value representation and color-space interpolation helpers.
 
-use color::{AlphaColor, DisplayP3, LinearSrgb, Oklab, Oklch, Srgb};
-
 use super::easing::lerp_f32;
 use crate::ir::{Color, ColorSpace};
+use crate::paint::color_math::{HueArc, interpolate_color as paint_interpolate_color};
 
 /// CSS `@property` syntax kinds supported for typed interpolation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -78,79 +77,21 @@ pub fn interpolate_value(from: AnimValue, to: AnimValue, t: f32) -> Option<AnimV
     }
 }
 
-/// Interpolates two linear-sRGB [`Color`] values inside the requested [`ColorSpace`].
+/// Interpolates two linear-sRGB [`Color`] values inside `space` (reuses `paint::color_math`
+/// including gamut mapping and achromatic `Oklch` hue guards).
 #[must_use]
 pub fn interpolate_color(from: Color, to: Color, t: f32, space: ColorSpace) -> Color {
-    let a = AlphaColor::<LinearSrgb>::new(from.to_linear_array());
-    let b = AlphaColor::<LinearSrgb>::new(to.to_linear_array());
-    let alpha = lerp_f32(from.a, to.a, t);
-
-    let out = match space {
-        ColorSpace::LinearSrgb => AlphaColor::<LinearSrgb>::new([
-            lerp_f32(from.r, to.r, t),
-            lerp_f32(from.g, to.g, t),
-            lerp_f32(from.b, to.b, t),
-            alpha,
-        ]),
-        ColorSpace::Srgb => {
-            let c0 = a.convert::<Srgb>().components;
-            let c1 = b.convert::<Srgb>().components;
-            AlphaColor::<Srgb>::new([
-                lerp_f32(c0[0], c1[0], t),
-                lerp_f32(c0[1], c1[1], t),
-                lerp_f32(c0[2], c1[2], t),
-                alpha,
-            ])
-            .convert::<LinearSrgb>()
-        }
-        ColorSpace::Oklab => {
-            let c0 = a.convert::<Oklab>().components;
-            let c1 = b.convert::<Oklab>().components;
-            AlphaColor::<Oklab>::new([
-                lerp_f32(c0[0], c1[0], t),
-                lerp_f32(c0[1], c1[1], t),
-                lerp_f32(c0[2], c1[2], t),
-                alpha,
-            ])
-            .convert::<LinearSrgb>()
-        }
-        ColorSpace::Oklch => {
-            let c0 = a.convert::<Oklch>().components;
-            let c1 = b.convert::<Oklch>().components;
-            let hue = lerp_hue_shortest(c0[2], c1[2], t);
-            AlphaColor::<Oklch>::new([
-                lerp_f32(c0[0], c1[0], t),
-                lerp_f32(c0[1], c1[1], t),
-                hue,
-                alpha,
-            ])
-            .convert::<LinearSrgb>()
-        }
-        ColorSpace::DisplayP3 => {
-            let c0 = a.convert::<DisplayP3>().components;
-            let c1 = b.convert::<DisplayP3>().components;
-            AlphaColor::<DisplayP3>::new([
-                lerp_f32(c0[0], c1[0], t),
-                lerp_f32(c0[1], c1[1], t),
-                lerp_f32(c0[2], c1[2], t),
-                alpha,
-            ])
-            .convert::<LinearSrgb>()
-        }
-    };
-
-    Color::from_linear_srgb(
-        out.components[0],
-        out.components[1],
-        out.components[2],
-        out.components[3],
-    )
+    paint_interpolate_color(from, to, t, space, HueArc::Shorter)
 }
 
-fn lerp_hue_shortest(h0: f32, h1: f32, t: f32) -> f32 {
-    let mut delta = (h1 - h0).rem_euclid(360.0);
-    if delta > 180.0 {
-        delta -= 360.0;
-    }
-    (h0 + delta * t).rem_euclid(360.0)
+/// Interpolates two linear-sRGB [`Color`] values using an explicit [`HueArc`] direction.
+#[must_use]
+pub fn interpolate_color_with_arc(
+    from: Color,
+    to: Color,
+    t: f32,
+    space: ColorSpace,
+    arc: HueArc,
+) -> Color {
+    paint_interpolate_color(from, to, t, space, arc)
 }

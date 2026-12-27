@@ -2,8 +2,10 @@
 
 use crate::ir::{BorderSide, Borders, CornerRadii, LineStyle, Rect};
 
+use super::border_geom::{elliptical_inner_coverage, miter_bevel_weights, side_width};
 use super::color_math::blend_pixel_linear;
 
+pub(crate) use super::outline::stroke_dash_alpha;
 pub use super::outline::{RingSpec, paint_outline, paint_ring};
 
 /// Proportionally scales corner radii per CSS Backgrounds 3 so adjacent radii never overlap.
@@ -120,55 +122,74 @@ pub fn inner_border_box(bounds: Rect, radii: CornerRadii, borders: Borders) -> (
     (inner_rect, clamp_corner_radii(inner_rect.width, inner_rect.height, inner_radii))
 }
 
-fn side_width(side: BorderSide) -> f32 {
-    if side.style == LineStyle::None || side.width <= 0.0 || side.color.a <= 0.0 {
-        0.0
-    } else {
-        side.width
-    }
+fn side_metrics(
+    cx: f32,
+    cy: f32,
+    rect: Rect,
+    radii: CornerRadii,
+    side_idx: usize,
+    side: BorderSide,
+) -> (f32, f32) {
+    let w = side_width(side);
+    let (along_fallback, across) = match side_idx {
+        0 => (cx - rect.x, (cy - rect.y).max(0.0) - w * 0.5),
+        1 => (cy - rect.y, (rect.x + rect.width - cx).max(0.0) - w * 0.5),
+        2 => (rect.x + rect.width - cx, (rect.y + rect.height - cy).max(0.0) - w * 0.5),
+        _ => (rect.y + rect.height - cy, (cx - rect.x).max(0.0) - w * 0.5),
+    };
+    let along = rounded_perimeter_along(cx, cy, rect, radii).unwrap_or(along_fallback);
+    (along, across)
 }
 
-fn pick_border_side(cx: f32, cy: f32, rect: Rect, borders: Borders) -> (BorderSide, f32) {
-    let dl = (cx - rect.x).max(0.0) / side_width(borders.left).max(1e-3);
-    let dr = (rect.x + rect.width - cx).max(0.0) / side_width(borders.right).max(1e-3);
-    let dt = (cy - rect.y).max(0.0) / side_width(borders.top).max(1e-3);
-    let db = (rect.y + rect.height - cy).max(0.0) / side_width(borders.bottom).max(1e-3);
-    let mut best = (borders.top, dt, cx - rect.x);
-    if db < best.1 {
-        best = (borders.bottom, db, cx - rect.x);
+pub(crate) fn rounded_perimeter_along(
+    px: f32,
+    py: f32,
+    rect: Rect,
+    radii: CornerRadii,
+) -> Option<f32> {
+    let r = clamp_corner_radii(rect.width, rect.height, radii);
+    let x0 = rect.x;
+    let y0 = rect.y;
+    let x1 = rect.x + rect.width;
+    let y1 = rect.y + rect.height;
+    let quarter = core::f32::consts::FRAC_PI_2;
+    let top_len = (rect.width - r.top_left - r.top_right).max(0.0);
+    let right_len = (rect.height - r.top_right - r.bottom_right).max(0.0);
+    let bottom_len = (rect.width - r.bottom_right - r.bottom_left).max(0.0);
+    let arc_first = quarter * r.top_left;
+    let arc_second = quarter * r.top_right;
+    let arc_third = quarter * r.bottom_right;
+
+    if px < x0 + r.top_left && py < y0 + r.top_left && r.top_left > 0.0 {
+        let ang = (y0 + r.top_left - py).atan2(x0 + r.top_left - px).clamp(0.0, quarter);
+        return Some(ang * r.top_left);
     }
-    if dl < best.1 {
-        best = (borders.left, dl, cy - rect.y);
+    if px > x1 - r.top_right && py < y0 + r.top_right && r.top_right > 0.0 {
+        let ang = (px - (x1 - r.top_right)).atan2(y0 + r.top_right - py).clamp(0.0, quarter);
+        return Some(arc_first + top_len + ang * r.top_right);
     }
-    if dr < best.1 {
-        best = (borders.right, dr, cy - rect.y);
+    if px > x1 - r.bottom_right && py > y1 - r.bottom_right && r.bottom_right > 0.0 {
+        let ang = (py - (y1 - r.bottom_right))
+            .atan2(px - (x1 - r.bottom_right))
+            .clamp(0.0, quarter);
+        return Some(arc_first + top_len + arc_second + right_len + ang * r.bottom_right);
     }
-    (best.0, best.2)
+    if px < x0 + r.bottom_left && py > y1 - r.bottom_left && r.bottom_left > 0.0 {
+        let ang = (x0 + r.bottom_left - px).atan2(py - (y1 - r.bottom_left)).clamp(0.0, quarter);
+        return Some(
+            arc_first
+                + top_len
+                + arc_second
+                + right_len
+                + arc_third
+                + bottom_len
+                + ang * r.bottom_left,
+        );
+    }
+    None
 }
 
-pub(crate) fn dash_mask(style: LineStyle, along: f32, width: f32) -> f32 {
-    let w = width.max(1.0);
-    match style {
-        LineStyle::None => 0.0,
-        LineStyle::Solid => 1.0,
-        LineStyle::Dashed => {
-            if along.rem_euclid(w * 4.0) < w * 2.5 {
-                1.0
-            } else {
-                0.0
-            }
-        }
-        LineStyle::Dotted => {
-            if along.rem_euclid(w * 2.0) < w {
-                1.0
-            } else {
-                0.0
-            }
-        }
-    }
-}
-
-/// Paints uniform or mixed per-side borders with rounded inner cutout.
+/// Paints uniform or mixed per-side borders with elliptical inner cutout and AA diagonal miter bevels.
 pub fn paint_borders(
     buf: &mut [u8],
     width: u32,
@@ -178,18 +199,14 @@ pub fn paint_borders(
     borders: Borders,
     clip: Option<Rect>,
 ) {
-    let has_any = side_width(borders.top) > 0.0
-        || side_width(borders.right) > 0.0
-        || side_width(borders.bottom) > 0.0
-        || side_width(borders.left) > 0.0;
-    if !has_any {
+    let sides = [borders.top, borders.right, borders.bottom, borders.left];
+    if !sides.iter().any(|&s| side_width(s) > 0.0) {
         return;
     }
     let Some((x0, y0, x1, y1)) = intersect_pixel_bounds(width, height, bounds, clip) else {
         return;
     };
     let outer_r = clamp_corner_radii(bounds.width, bounds.height, radii);
-    let (inner, inner_r) = inner_border_box(bounds, outer_r, borders);
 
     for py in y0..y1 {
         #[allow(clippy::cast_precision_loss)]
@@ -201,20 +218,25 @@ pub fn paint_borders(
             if outer_cov <= 0.0 {
                 continue;
             }
-            let ring_cov = (outer_cov - rounded_rect_coverage(cx, cy, inner, inner_r)).max(0.0);
+            let inner_cov = elliptical_inner_coverage(cx, cy, bounds, outer_r, borders);
+            let ring_cov = (outer_cov - inner_cov).max(0.0);
             if ring_cov <= 1e-4 {
                 continue;
             }
-            let (side, along) = pick_border_side(cx, cy, bounds, borders);
-            if side.style == LineStyle::None || side.width <= 0.0 {
-                continue;
-            }
-            let cov = ring_cov * dash_mask(side.style, along, side.width);
+            let weights = miter_bevel_weights(cx, cy, bounds, borders);
             let idx = ((py * width + px) * 4) as usize;
-            if cov > 1e-4
-                && let Some(pixel) = buf.get_mut(idx..idx + 4)
-            {
-                blend_pixel_linear(pixel, side.color, cov);
+            let Some(pixel) = buf.get_mut(idx..idx + 4) else {
+                continue;
+            };
+            for (sidx, (&side, &w)) in sides.iter().zip(weights.iter()).enumerate() {
+                if w <= 1e-4 || side.style == LineStyle::None || side.width <= 0.0 {
+                    continue;
+                }
+                let (along, across) = side_metrics(cx, cy, bounds, outer_r, sidx, side);
+                let cov = ring_cov * w * stroke_dash_alpha(side.style, along, across, side.width);
+                if cov > 1e-4 {
+                    blend_pixel_linear(pixel, side.color, cov);
+                }
             }
         }
     }

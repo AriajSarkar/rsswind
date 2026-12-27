@@ -1,14 +1,20 @@
 //! Scrollbar track, thumb, and `scrollbar-gutter: stable` geometry calculations.
+//!
+//! Shares sizing constants, corner dead-zone trimming, and track/thumb geometry with
+//! `crate::paint::scrollbar` as the single source of truth.
 
 use crate::ir::{NodeId, OverflowMode, Rect, ScrollbarStyle, ScrollbarWidth};
+use crate::paint::scrollbar::{
+    SCROLLBAR_MARGIN, SCROLLBAR_THICKNESS_AUTO, SCROLLBAR_THICKNESS_THIN,
+    ScrollbarInteractionState, compute_horizontal_scrollbar_ex, compute_vertical_scrollbar_ex,
+    scrollbar_corner_reserve,
+};
 
-/// Default logical thickness for `scrollbar-width: auto`.
-pub const SCROLLBAR_WIDTH_AUTO: f32 = 12.0;
+/// Default logical thickness for `scrollbar-width: auto` (matches `paint::scrollbar`).
+pub const SCROLLBAR_WIDTH_AUTO: f32 = SCROLLBAR_THICKNESS_AUTO;
 
-/// Default logical thickness for `scrollbar-width: thin`.
-pub const SCROLLBAR_WIDTH_THIN: f32 = 6.0;
-
-const MIN_THUMB_LENGTH: f32 = 24.0;
+/// Default logical thickness for `scrollbar-width: thin` (matches `paint::scrollbar`).
+pub const SCROLLBAR_WIDTH_THIN: f32 = SCROLLBAR_THICKNESS_THIN;
 
 /// Computed track/thumb rectangles and reserved layout gutters for a scroll container.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,7 +35,7 @@ pub struct ScrollbarGeometry {
     pub reserved_bottom: f32,
 }
 
-/// Returns the rendered visual thickness of a scrollbar preset.
+/// Returns the rendered visual thickness of a scrollbar preset when idle.
 #[must_use]
 pub const fn scrollbar_thickness(width: ScrollbarWidth) -> f32 {
     match width {
@@ -51,7 +57,8 @@ pub const fn reserved_scrollbar_thickness(style: &ScrollbarStyle, overflow: Over
     }
 }
 
-/// Computes scrollbar tracks, thumbs, and reserved gutters for a container node.
+/// Computes scrollbar tracks, thumbs, and reserved gutters for a container node using the shared
+/// `paint::scrollbar` geometry rules (including bottom-right corner dead-zone trimming).
 #[must_use]
 pub fn compute_scrollbar_geometry(
     node_id: NodeId,
@@ -78,45 +85,53 @@ pub fn compute_scrollbar_geometry(
     }
 
     let show_v = matches!(overflow_y, OverflowMode::Scroll)
-        || (matches!(overflow_y, OverflowMode::Auto) && content_size[1] > bounds.height);
+        || (matches!(overflow_y, OverflowMode::Auto) && content_size[1] > bounds.height + 0.5);
     let show_h = matches!(overflow_x, OverflowMode::Scroll)
-        || (matches!(overflow_x, OverflowMode::Auto) && content_size[0] > bounds.width);
-    let v_track_h = (bounds.height
-        - if show_h {
-            thickness
-        } else {
-            0.0
-        })
-    .max(0.0);
-    let h_track_w = (bounds.width
-        - if show_v {
-            thickness
-        } else {
-            0.0
-        })
-    .max(0.0);
+        || (matches!(overflow_x, OverflowMode::Auto) && content_size[0] > bounds.width + 0.5);
+    let reserve_v = scrollbar_corner_reserve(*style, show_h, false);
+    let reserve_h = scrollbar_corner_reserve(*style, show_v, false);
 
-    let (vertical_track, vertical_thumb) = if show_v && v_track_h > 0.0 {
-        let track = Rect {
-            x: bounds.x + bounds.width - thickness,
-            y: bounds.y,
-            width: thickness,
-            height: v_track_h,
-        };
-        let thumb = build_thumb(track, bounds.height, content_size[1], scroll_offset[1], true);
-        (Some(track), thumb)
+    let (vertical_track, vertical_thumb) = if show_v {
+        if let Some(geom) = compute_vertical_scrollbar_ex(
+            bounds,
+            content_size[1],
+            scroll_offset[1],
+            *style,
+            ScrollbarInteractionState::Idle,
+            reserve_v,
+        ) {
+            (Some(geom.track), Some(geom.thumb))
+        } else {
+            let track = Rect {
+                x: (bounds.x + bounds.width - thickness - SCROLLBAR_MARGIN).max(bounds.x),
+                y: bounds.y + SCROLLBAR_MARGIN,
+                width: thickness,
+                height: (bounds.height - SCROLLBAR_MARGIN * 2.0 - reserve_v).max(1.0),
+            };
+            (Some(track), None)
+        }
     } else {
         (None, None)
     };
-    let (horizontal_track, horizontal_thumb) = if show_h && h_track_w > 0.0 {
-        let track = Rect {
-            x: bounds.x,
-            y: bounds.y + bounds.height - thickness,
-            width: h_track_w,
-            height: thickness,
-        };
-        let thumb = build_thumb(track, bounds.width, content_size[0], scroll_offset[0], false);
-        (Some(track), thumb)
+    let (horizontal_track, horizontal_thumb) = if show_h {
+        if let Some(geom) = compute_horizontal_scrollbar_ex(
+            bounds,
+            content_size[0],
+            scroll_offset[0],
+            *style,
+            ScrollbarInteractionState::Idle,
+            reserve_h,
+        ) {
+            (Some(geom.track), Some(geom.thumb))
+        } else {
+            let track = Rect {
+                x: bounds.x + SCROLLBAR_MARGIN,
+                y: (bounds.y + bounds.height - thickness - SCROLLBAR_MARGIN).max(bounds.y),
+                width: (bounds.width - SCROLLBAR_MARGIN * 2.0 - reserve_h).max(1.0),
+                height: thickness,
+            };
+            (Some(track), None)
+        }
     } else {
         (None, None)
     };
@@ -130,41 +145,4 @@ pub fn compute_scrollbar_geometry(
         reserved_right,
         reserved_bottom,
     }
-}
-
-fn build_thumb(
-    track: Rect,
-    viewport_len: f32,
-    content_len: f32,
-    scroll_pos: f32,
-    vertical: bool,
-) -> Option<Rect> {
-    let track_len = if vertical {
-        track.height
-    } else {
-        track.width
-    };
-    if track_len <= 0.0 || content_len <= viewport_len || content_len <= 0.0 {
-        return None;
-    }
-    let ratio = (viewport_len / content_len).clamp(0.0, 1.0);
-    let thumb_len = (track_len * ratio).max(MIN_THUMB_LENGTH).min(track_len);
-    let max_scroll = (content_len - viewport_len).max(1.0);
-    let progress = (scroll_pos / max_scroll).clamp(0.0, 1.0);
-    let offset = (track_len - thumb_len).max(0.0) * progress;
-    Some(if vertical {
-        Rect {
-            x: track.x,
-            y: track.y + offset,
-            width: track.width,
-            height: thumb_len,
-        }
-    } else {
-        Rect {
-            x: track.x + offset,
-            y: track.y,
-            width: thumb_len,
-            height: track.height,
-        }
-    })
 }

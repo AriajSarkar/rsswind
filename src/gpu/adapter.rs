@@ -3,8 +3,6 @@
 #[cfg(feature = "gpu")]
 use super::pci_power::is_pci_gpu_active;
 pub use super::pci_power::{kind_rank_for_power, rank_candidates, rank_candidates_with_active};
-#[cfg(feature = "gpu")]
-use super::to_wgpu_backends;
 use super::{GpuBackend, GpuBackendPreference, GpuPowerPreference};
 #[cfg(feature = "gpu")]
 use crate::error::{Result, RsswindError};
@@ -61,6 +59,24 @@ impl From<AdapterCandidate> for SelectedAdapterInfo {
             kind: candidate.kind,
             recommend_cpu_parity,
         }
+    }
+}
+
+/// Converts a [`GpuBackend`] into the corresponding `wgpu::Backends` bitflags.
+#[cfg(feature = "gpu")]
+#[must_use]
+pub const fn to_wgpu_backends(backend: GpuBackend) -> wgpu::Backends {
+    match backend {
+        GpuBackend::Vulkan => wgpu::Backends::VULKAN,
+        GpuBackend::Metal => wgpu::Backends::METAL,
+        GpuBackend::Dx12 => wgpu::Backends::DX12,
+        GpuBackend::CpuFallback => wgpu::Backends::empty(),
+    }
+}
+
+pub(super) fn push_unique(list: &mut Vec<GpuBackend>, candidate: GpuBackend) {
+    if !list.contains(&candidate) {
+        list.push(candidate);
     }
 }
 

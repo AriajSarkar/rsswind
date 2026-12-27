@@ -10,7 +10,7 @@ use vello_gpu::{Image, ImageSource, Scene, TextureBindings, TextureId, TextureRe
 use super::display_list_gpu_helpers::{has_radius, rounded_path, to_kurbo_rect};
 use super::display_list_gpu_text::with_clip;
 use crate::ir::{CornerRadii, ObjectFit, Rect, RgbaImage};
-use crate::paint::resolve_object_fit;
+use crate::paint::resolve_object_fit_pos;
 
 pub(crate) const MAX_IMAGE_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_IMAGE_CACHE_ENTRIES: usize = 256;
@@ -193,13 +193,15 @@ pub(super) fn encode_image(
     radii: CornerRadii,
     image: &Arc<RgbaImage>,
     object_fit: ObjectFit,
+    object_position: [f32; 2],
     clip: Option<Rect>,
 ) {
     let Some(tex_id) = cache.bind_or_upload(device, queue, image, frame_gen, bindings, bound_ids)
     else {
         return;
     };
-    let (draw_rect, uv_rect) = resolve_object_fit(rect, image.width, image.height, object_fit);
+    let (draw_rect, uv_rect) =
+        resolve_object_fit_pos(rect, image.width, image.height, object_fit, object_position);
     if draw_rect.width <= 0.0 || draw_rect.height <= 0.0 {
         return;
     }
@@ -210,7 +212,8 @@ pub(super) fn encode_image(
     let ty = f64::from(draw_rect.y) - f64::from(uv_rect[1]) * ih * sy;
     with_clip(scene, clip, |s| {
         // Clip to `draw_rect` so `Extend::Pad` never smears edge texels in `ObjectFit::Contain`.
-        let clip_draw = !matches!(object_fit, ObjectFit::Fill | ObjectFit::Cover);
+        let clip_draw =
+            matches!(object_fit, ObjectFit::Contain | ObjectFit::None | ObjectFit::ScaleDown);
         if clip_draw {
             s.push_clip_rect(&to_kurbo_rect(draw_rect));
         }

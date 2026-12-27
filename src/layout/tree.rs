@@ -10,7 +10,7 @@ use crate::error::{Result, RsswindError};
 use crate::ir::{ComputedStyle, NodeId, Rect, RgbaImage};
 use crate::layout::style_convert::{sanitize_zoom, to_taffy_style};
 use crate::layout::text::TextMeasurer;
-use crate::layout::tree_edges::propagate_zoom;
+use crate::layout::tree_edges::{attach_children, dedup_children, propagate_zoom};
 pub use crate::layout::tree_types::{ContainerQuerySize, LayoutSnapshot, RelayoutStats};
 use crate::layout::tree_types::{TreeEntry, make_leaf_entry, map_taffy_error, run_taffy_compute};
 
@@ -110,11 +110,15 @@ impl LayoutTree {
         style: ComputedStyle,
         children: &[NodeId],
     ) -> Result<()> {
+        let unique = dedup_children(children);
+        if unique.contains(&id) {
+            return Err(RsswindError::Layout {
+                message: format!("layout node {} cannot be its own child", id.0),
+            });
+        }
         let zoom = sanitize_zoom(style.zoom);
-        let taffy_children: Vec<taffy::NodeId> = children
-            .iter()
-            .map(|cid| self.entry(*cid).map(|e| e.taffy_id))
-            .collect::<Result<Vec<_>>>()?;
+        let taffy_children =
+            attach_children(&mut self.taffy, &mut self.entries, id, style.display, &unique)?;
         let taffy_id = self
             .taffy
             .new_with_children(to_taffy_style(&style, zoom), &taffy_children)
@@ -122,17 +126,12 @@ impl LayoutTree {
         self.taffy
             .set_node_context(taffy_id, Some(id))
             .map_err(|err| map_taffy_error(&err))?;
-        for cid in children {
-            if let Some(child) = self.entries.get_mut(cid) {
-                child.parent = Some(id);
-            }
-        }
         self.entries.insert(
             id,
             TreeEntry {
                 taffy_id,
                 parent: None,
-                children: children.to_vec(),
+                children: unique,
                 style,
                 text: None,
                 image: None,

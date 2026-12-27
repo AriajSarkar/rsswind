@@ -7,8 +7,8 @@ use std::sync::Arc;
 use crate::ir::{ComputedStyle, NodeId, RgbaImage};
 
 pub use super::node_types::{
-    CaretMove, ClickHandler, InputHandler, KeyCode, KeyEvent, KeyHandler, NodeKind, Role,
-    ScrollHandler, WindowAction,
+    CaretMove, ClickHandler, FocusHandler, InputHandler, KeyCode, KeyEvent, KeyHandler, NodeKind,
+    Role, ScrollHandler, WindowAction,
 };
 use super::virtual_rows::VirtualRows;
 
@@ -27,16 +27,29 @@ pub struct Node {
     pub has_explicit_style: bool,
     pub text: Option<String>,
     pub image: Option<Arc<RgbaImage>>,
+    pub svg: Option<String>,
+    pub progress_value: Option<f32>,
+    pub progress_max: f32,
     pub value: String,
     pub placeholder: Option<String>,
     pub caret: usize,
     pub selection: Option<(usize, usize)>,
     pub preedit: Option<(String, Option<(usize, usize)>)>,
+    pub multiline: bool,
+    pub preferred_col: Option<usize>,
+    pub indeterminate: bool,
+    pub open: bool,
+    pub modal: bool,
+    pub required: bool,
+    pub invalid: bool,
+    pub read_only: bool,
+    pub auto_focus: bool,
     pub role: Role,
     pub label: Option<String>,
     pub tab_index: Option<i32>,
     pub disabled: bool,
     pub checked: Option<bool>,
+    pub expanded: Option<bool>,
     pub is_group: bool,
     pub is_peer: bool,
     pub window_action: Option<WindowAction>,
@@ -48,7 +61,11 @@ pub struct Node {
     pub on_input: Option<InputHandler>,
     pub on_change: Option<InputHandler>,
     pub on_key: Option<KeyHandler>,
+    pub on_focus: Option<FocusHandler>,
+    pub on_blur: Option<FocusHandler>,
+    pub on_close: Option<FocusHandler>,
     pub virtual_rows: Option<VirtualRows>,
+    pub virtual_heights: Option<super::virtual_rows::VirtualHeights>,
 }
 
 impl fmt::Debug for Node {
@@ -59,18 +76,7 @@ impl fmt::Debug for Node {
             .field("tag", &self.tag)
             .field("element_id", &self.element_id)
             .field("classes", &self.classes)
-            .field("attrs", &self.attrs)
-            .field("text", &self.text)
-            .field("value", &self.value)
-            .field("placeholder", &self.placeholder)
-            .field("role", &self.role)
-            .field("label", &self.label)
-            .field("tab_index", &self.tab_index)
-            .field("disabled", &self.disabled)
-            .field("checked", &self.checked)
-            .field("window_action", &self.window_action)
             .field("children", &self.children.len())
-            .field("virtual_rows", &self.virtual_rows)
             .finish_non_exhaustive()
     }
 }
@@ -89,16 +95,29 @@ impl Node {
             has_explicit_style: false,
             text: None,
             image: None,
+            svg: None,
+            progress_value: None,
+            progress_max: 1.0,
             value: String::new(),
             placeholder: None,
             caret: 0,
             selection: None,
             preedit: None,
+            multiline: false,
+            preferred_col: None,
+            indeterminate: false,
+            open: false,
+            modal: false,
+            required: false,
+            invalid: false,
+            read_only: false,
+            auto_focus: false,
             role,
             label: None,
             tab_index: None,
             disabled: false,
             checked: None,
+            expanded: None,
             is_group: false,
             is_peer: false,
             window_action: None,
@@ -110,7 +129,11 @@ impl Node {
             on_input: None,
             on_change: None,
             on_key: None,
+            on_focus: None,
+            on_blur: None,
+            on_close: None,
             virtual_rows: None,
+            virtual_heights: None,
         }
     }
 
@@ -211,48 +234,13 @@ impl Node {
         self
     }
     #[must_use]
+    pub const fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
+        self
+    }
+    #[must_use]
     pub const fn window_action(mut self, action: WindowAction) -> Self {
         self.window_action = Some(action);
-        self
-    }
-    #[must_use]
-    pub fn on_click<F: Fn(NodeId) + Send + Sync + 'static>(mut self, handler: F) -> Self {
-        self.on_click = Some(Arc::new(handler));
-        self
-    }
-    #[must_use]
-    pub fn on_double_click<F: Fn(NodeId) + Send + Sync + 'static>(mut self, handler: F) -> Self {
-        self.on_double_click = Some(Arc::new(handler));
-        self
-    }
-    #[must_use]
-    pub fn on_right_click<F: Fn(NodeId) + Send + Sync + 'static>(mut self, handler: F) -> Self {
-        self.on_right_click = Some(Arc::new(handler));
-        self
-    }
-    #[must_use]
-    pub fn on_scroll<F: Fn([f32; 2]) + Send + Sync + 'static>(mut self, handler: F) -> Self {
-        self.on_scroll = Some(Arc::new(handler));
-        self
-    }
-    #[must_use]
-    pub fn on_input<F: Fn(&str) + Send + Sync + 'static>(mut self, handler: F) -> Self {
-        self.on_input = Some(Arc::new(handler));
-        self
-    }
-    #[must_use]
-    pub fn on_change<F: Fn(&str) + Send + Sync + 'static>(mut self, handler: F) -> Self {
-        self.on_change = Some(Arc::new(handler));
-        self
-    }
-    #[must_use]
-    pub fn on_key<F: Fn(&KeyEvent) -> bool + Send + Sync + 'static>(mut self, handler: F) -> Self {
-        self.on_key = Some(Arc::new(handler));
-        self
-    }
-    #[must_use]
-    pub const fn virtual_rows(mut self, rows: VirtualRows) -> Self {
-        self.virtual_rows = Some(rows);
         self
     }
 }

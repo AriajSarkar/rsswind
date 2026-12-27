@@ -9,7 +9,7 @@ use crate::ir::{Color, ComputedStyle, NodeId, Rect};
 use crate::layout::text::sanitize_dpi_scale;
 use crate::layout::{LayoutSnapshot, LayoutTree};
 use crate::paint::{
-    DisplayList, RasterOptions, RenderedFrame, build_display_list,
+    DisplayList, RasterOptions, RenderedFrame, build_display_list_with_scrollbars,
     rasterize_display_list_with_options,
 };
 
@@ -20,6 +20,21 @@ use super::runtime_style::{
 };
 
 const SYNTHETIC_ID_BASE: u64 = u64::MAX - 1_000_000;
+
+fn collect_prev_snapshots(
+    resolved: &[crate::ir::ResolvedNode],
+    skip: &std::collections::HashSet<NodeId>,
+) -> (HashMap<NodeId, Rect>, HashMap<NodeId, ComputedStyle>) {
+    let mut bounds = HashMap::with_capacity(resolved.len());
+    let mut styles = HashMap::with_capacity(resolved.len());
+    for n in resolved {
+        if !skip.contains(&n.id) {
+            bounds.insert(n.id, n.bounds);
+            styles.insert(n.id, n.style.clone());
+        }
+    }
+    (bounds, styles)
+}
 
 impl AppState {
     /// Resolves CSS + Tailwind styles, runs `taffy`/`parley` layout with unified scroll offsets,
@@ -68,19 +83,8 @@ impl AppState {
             unreachable!("cached_sheet populated in ensure_stylesheet_cache");
         };
         self.diagnostics.clear();
-        let skip = &self.skip_prev_state_ids;
-        let prev_bounds: HashMap<NodeId, Rect> = self
-            .resolved
-            .iter()
-            .filter(|n| !skip.contains(&n.id))
-            .map(|n| (n.id, n.bounds))
-            .collect();
-        let prev_styles: HashMap<NodeId, ComputedStyle> = self
-            .resolved
-            .iter()
-            .filter(|n| !skip.contains(&n.id))
-            .map(|n| (n.id, n.style.clone()))
-            .collect();
+        let (prev_bounds, prev_styles) =
+            collect_prev_snapshots(&self.resolved, &self.skip_prev_state_ids);
         self.skip_prev_state_ids.clear();
         self.live_node_ids.clear();
         if self.inline_decl_cache.len() > 512 {
@@ -91,14 +95,24 @@ impl AppState {
             sheet: combined,
             rule_index,
             has_sibling_comb: self.cached_has_sibling_comb,
+            has_descendant_pseudo: combined
+                .cascade_rules
+                .iter()
+                .any(|r| r.selector.contains(":has(")),
             reuse_styles,
             env: &self.media_env,
             pseudo_states: &self.pseudo_states,
             scroll_offsets: &self.scroll_offsets,
+            resize_overrides: &self.interaction.resize_overrides,
+            #[cfg(feature = "media-svg")]
+            media_cache: &mut self.interaction.media_cache,
+            #[cfg(feature = "media-svg")]
+            dpi_scale: scale,
             prev_bounds: &prev_bounds,
             prev_styles: &prev_styles,
             anim_scheduler: &mut self.anim_scheduler,
             anim_overrides: &self.anim_overrides,
+            started_anims: &mut self.started_anims,
             inline_cache: &mut self.inline_decl_cache,
             style_cache: &mut self.node_style_cache,
             candidate_buf: &mut self.rule_bucket_scratch,
@@ -109,7 +123,8 @@ impl AppState {
             diagnostics: Vec::new(),
             tree: &mut self.layout_tree,
         };
-        let _ = populate_layout_node(&self.root, &[], &[], None, None, true, true, true, &mut ctx)?;
+        let _ =
+            populate_layout_node(&self.root, &[], &[], None, None, (0, 1, 0, 1), true, &mut ctx)?;
         let mut images = ctx.images;
         self.diagnostics = ctx.diagnostics;
         self.layout_tree.retain_nodes(&self.live_node_ids);
@@ -201,9 +216,20 @@ impl AppState {
         let (lw, lh) = ((width as f32) / scale, (height as f32) / scale);
         let _ = self.run_layout_pass(lw, lh, scale)?;
         let t_dl = Instant::now();
-        let mut dl =
-            build_display_list(width, height, clear_color, &self.resolved, &self.stacking, &[]);
-        super::runtime_style::inject_focused_input_caret_and_selection(self, &mut dl, scale);
+        let active_sb = self.interaction.active_scrollbar_drag.map(|d| (d.node_id, d.axis));
+        let mut dl = build_display_list_with_scrollbars(
+            width,
+            height,
+            clear_color,
+            &self.resolved,
+            &self.stacking,
+            self.interaction.hovered_scrollbar,
+            active_sb,
+        );
+        super::runtime_media::inject_background_images(self, &mut dl);
+        super::runtime_widgets::inject_widget_primitives(self, &mut dl);
+        super::runtime_caret::inject_focused_input_caret_and_selection(self, &mut dl, scale);
+        self.inject_text_node_selection(&mut dl);
         self.last_frame_stats.dl_ms = t_dl.elapsed().as_secs_f32() * 1000.0;
         self.last_render_size = Some((width, height, scale));
         Ok(self.last_display_list.insert(dl))

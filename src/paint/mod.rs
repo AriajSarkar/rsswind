@@ -1,28 +1,61 @@
 //! Deterministic `vello_cpu` renderer, backend-agnostic `DisplayList`, and visual effects pipeline.
 
+pub mod bg_image;
+pub mod blend;
 pub mod blur;
 pub mod border;
+pub mod border_geom;
 pub mod color_math;
 pub mod display_list;
+mod display_list_cull;
 mod display_list_geom;
+mod display_list_layer;
 mod display_list_stack;
 pub mod effects;
+pub mod filter;
 pub mod gradient;
 pub mod image;
+pub mod mask;
 pub mod outline;
 pub mod scene;
 mod scene_draw;
+mod scene_layer;
+mod scene_overlay;
+mod scene_scale;
 pub mod scrollbar;
+mod scrollbar_hit;
 pub mod shadow;
 pub mod text_blend;
+mod text_deco;
 pub mod text_paint;
+mod text_paint_branches;
+pub mod text_subpixel;
 pub mod transform;
+pub mod transform_3d;
 
 #[cfg(test)]
+#[path = "test/core.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "test/layers.rs"]
 mod tests_layers;
 #[cfg(test)]
+#[path = "test/phase2.rs"]
+mod tests_phase2;
+#[cfg(test)]
+#[path = "test/phase2_fx.rs"]
+mod tests_phase2_fx;
+#[cfg(test)]
+#[path = "test/phase5.rs"]
+mod tests_phase5;
+#[cfg(test)]
+#[path = "test/phase7.rs"]
+mod tests_phase7;
+#[cfg(test)]
+#[path = "test/phase8.rs"]
+mod tests_phase8;
+#[cfg(test)]
+#[path = "test/text.rs"]
 mod tests_text;
 
 use vello_cpu::color::{AlphaColor, Srgb};
@@ -33,29 +66,55 @@ use vello_cpu::{Pixmap, RenderContext, Resources};
 use crate::error::{Result, RsswindError};
 use crate::layout::LayoutRect;
 
+pub use self::bg_image::{composite_background_clipped_to_text, paint_background_image};
+pub use self::blend::{blend_channel, blend_pixel_mode, blend_rgb_mode};
 pub use self::blur::{gaussian_blur_alpha, gaussian_blur_rgba};
 pub use self::border::{
     clamp_corner_radii, inner_border_box, paint_borders, rounded_rect_coverage, sdf_rounded_rect,
+};
+pub use self::border_geom::{
+    elliptical_inner_coverage, miter_bevel_weights, sdf_elliptical_inner_box,
 };
 pub use self::color_math::{
     HueArc, blend_pixel_linear, color_to_oklab, color_to_oklch, gamut_map_oklch, interpolate_color,
     interpolate_hue, linear_to_srgb_channel, linear_to_srgb_u8, oklab_to_gamut_color,
     srgb_to_linear_channel, srgb_u8_to_linear,
 };
-pub use self::display_list::{DisplayList, DrawCommand, build_display_list};
-pub use self::effects::{
-    apply_backdrop_blur, apply_mask_to_layer, composite_layer_over, evaluate_mask_alpha,
+pub use self::display_list::{
+    DisplayList, DrawCommand, build_display_list, build_display_list_with_scrollbars,
 };
-pub use self::gradient::{paint_gradient_rect, sample_gradient, sample_stops};
-pub use self::image::{paint_image_rect, resolve_object_fit};
-pub use self::outline::{RingSpec, paint_outline, paint_ring};
+pub use self::effects::{
+    apply_backdrop_blur, apply_mask_to_layer, apply_mask_to_layer_ex,
+    apply_mask_to_layer_with_mode, composite_layer_over, evaluate_mask_alpha, evaluate_mask_factor,
+};
+pub use self::filter::{
+    apply_backdrop_filters, apply_filter_ops_rgba, merge_filter_ops, scale_filter_ops,
+};
+pub use self::gradient::{
+    paint_gradient_rect, paint_gradient_rect_blended, sample_gradient, sample_gradient_in_rect,
+    sample_stops,
+};
+pub use self::image::{
+    paint_image_rect, paint_image_rect_pos, resolve_object_fit, resolve_object_fit_pos,
+};
+pub use self::mask::{
+    MaskGeometry, apply_mask_composite, evaluate_mask_factor_ex, resolve_bg_tile_size,
+    sample_repeat_axis,
+};
+pub use self::outline::{RingSpec, paint_ir_ring, paint_outline, paint_ring};
 pub use self::scene::{
     MAX_FRAME_PIXELS, MAX_LAYER_BUDGET_BYTES, MAX_LAYER_DEPTH, RasterOptions, checked_frame_bytes,
     rasterize_display_list, rasterize_display_list_with_options, render_scene,
 };
 pub use self::scrollbar::{
-    ScrollbarDrawGeometry, compute_vertical_scrollbar, effective_scrollbar_thickness,
-    fill_rounded_rect_linear, paint_vertical_scrollbar,
+    SCROLLBAR_MARGIN, SCROLLBAR_MIN_THUMB, SCROLLBAR_THICKNESS_AUTO,
+    SCROLLBAR_THICKNESS_AUTO_HOVER, SCROLLBAR_THICKNESS_THIN, SCROLLBAR_THICKNESS_THIN_HOVER,
+    ScrollbarAxis, ScrollbarDrawGeometry, ScrollbarHit, ScrollbarInteractionState,
+    compute_horizontal_scrollbar, compute_horizontal_scrollbar_ex, compute_vertical_scrollbar,
+    compute_vertical_scrollbar_ex, effective_scrollbar_thickness,
+    effective_scrollbar_thickness_state, fill_rounded_rect_linear, hit_test_scrollbar,
+    paint_vertical_scrollbar, paint_vertical_scrollbar_ex, resolve_scrollbar_colors,
+    scroll_for_thumb_drag, scrollbar_corner_reserve,
 };
 pub use self::shadow::{
     erf, paint_box_shadow, paint_drop_shadow, paint_text_shadow, rounded_rect_shadow_alpha,
@@ -65,10 +124,18 @@ pub use self::text_blend::{
     linear_luminance, stem_darkening_gain,
 };
 pub use self::text_paint::{
-    render_styled_text, render_styled_text_physical, render_styled_text_scaled,
+    render_bg_clipped_text_physical, render_styled_text, render_styled_text_physical,
+    render_styled_text_scaled,
+};
+pub use self::text_subpixel::{
+    RgbSubpixelMask, composite_rgb_subpixel_mask, fir_filter_3x_to_rgb, rasterize_rgb_subpixel_mask,
 };
 pub use self::transform::{
-    clip_layer_rounded_in_place, composite_layer_transformed, resolve_transform_matrix,
+    clip_layer_rounded_in_place, composite_layer_transformed, composite_layer_transformed_blended,
+    resolve_transform_matrix,
+};
+pub use self::transform_3d::{
+    has_3d_transform, invert_3x3, project_point_3x3, resolve_homography_3x3, resolve_transform_4x4,
 };
 
 /// Straight (unpremultiplied) 8-bit sRGBA color.

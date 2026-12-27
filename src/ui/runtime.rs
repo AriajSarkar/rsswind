@@ -2,9 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
-use std::ops::Range;
 use std::sync::Arc;
-use std::time::Instant;
 
 use crate::anim::AnimationScheduler;
 use crate::css::{Declaration, MediaEnv, RuleIndex, Stylesheet};
@@ -12,10 +10,11 @@ use crate::ir::{ComputedStyle, CursorKind, Diagnostic, NodeId, ResolvedNode, Sta
 use crate::layout::LayoutTree;
 use crate::paint::DisplayList;
 
-use super::events::{EventResult, PseudoState, compute_group_peer_states};
+use super::events::{PseudoState, compute_group_peer_states};
 use super::node::{KeyHandler, Node, NodeKind, WindowAction};
-use super::query::{collect_node_path_ids, find_node, preserve_root_state};
-use super::virtual_rows::VirtualWindow;
+use super::query::{
+    collect_auto_focus_ids, find_auto_focus, find_new_auto_focus, find_node, preserve_root_state,
+};
 
 /// Per-frame timing and node/culling diagnostics for profiling rerenders.
 #[derive(Debug, Clone, Copy, Default)]
@@ -51,7 +50,7 @@ pub struct AppState {
     pub(super) active: Option<NodeId>,
     pub(super) cursor: CursorKind,
     pub(super) dirty: bool,
-    pub(super) last_click: Option<(NodeId, Instant)>,
+    pub(super) interaction: super::interaction_state::InteractionState,
     pub(super) window_actions: Vec<WindowAction>,
     pub(super) global_on_key: Option<KeyHandler>,
     pub(super) fonts: Vec<Vec<u8>>,
@@ -77,8 +76,12 @@ pub struct AppState {
     pub(super) rule_bucket_scratch: Vec<usize>,
     pub(super) anim_scheduler: AnimationScheduler,
     pub(super) anim_overrides: BTreeMap<NodeId, BTreeMap<String, crate::anim::AnimValue>>,
+    pub(super) started_anims: HashSet<(NodeId, String)>,
     pub(super) live_node_ids: HashSet<NodeId>,
     pub(super) skip_prev_state_ids: HashSet<NodeId>,
+    pub(super) input_history: HashMap<NodeId, super::input_history::InputHistory>,
+    pub(super) input_focus_baseline: HashMap<NodeId, String>,
+    pub(super) last_caret_rect: Option<crate::ir::Rect>,
     pub(super) last_frame_stats: FrameStats,
 }
 
@@ -103,7 +106,24 @@ impl AppState {
     pub fn new(mut root: Node, stylesheet: Stylesheet) -> Self {
         let mut next = 0u64;
         root.assign_stable_ids(&mut next);
-        let mut pseudo_states = HashMap::new();
+        let initial_focus = find_auto_focus(&root);
+        let mut input_focus_baseline = HashMap::new();
+        if let Some(fid) = initial_focus
+            && let Some(n) = find_node(&root, fid)
+            && n.kind == NodeKind::Input
+        {
+            input_focus_baseline.insert(fid, n.value.clone());
+        }
+        let mut pseudo_states: HashMap<NodeId, PseudoState> = HashMap::new();
+        if let Some(fid) = initial_focus {
+            pseudo_states.entry(fid).or_default().focused = true;
+            let mut path = Vec::new();
+            if super::query::collect_node_path_ids(&root, fid, &mut path) {
+                for nid in path {
+                    pseudo_states.entry(nid).or_default().focus_within = true;
+                }
+            }
+        }
         compute_group_peer_states(&root, &mut pseudo_states);
         Self {
             root,
@@ -113,13 +133,13 @@ impl AppState {
             stacking: Vec::new(),
             pseudo_states,
             scroll_offsets: HashMap::new(),
-            focused: None,
+            focused: initial_focus,
             focus_visible: false,
             hovered: None,
             active: None,
             cursor: CursorKind::Default,
             dirty: true,
-            last_click: None,
+            interaction: super::interaction_state::InteractionState::default(),
             window_actions: Vec::new(),
             global_on_key: None,
             fonts: Vec::new(),
@@ -145,8 +165,12 @@ impl AppState {
             rule_bucket_scratch: Vec::new(),
             anim_scheduler: AnimationScheduler::new(),
             anim_overrides: BTreeMap::new(),
+            started_anims: HashSet::new(),
             live_node_ids: HashSet::new(),
             skip_prev_state_ids: HashSet::new(),
+            input_history: HashMap::new(),
+            input_focus_baseline,
+            last_caret_rect: None,
             last_frame_stats: FrameStats::default(),
         }
     }
@@ -185,28 +209,6 @@ impl AppState {
         std::mem::take(&mut self.window_actions)
     }
 
-    /// Computes the active [`VirtualWindow`] for a `VirtualRows` node using live scroll state.
-    #[must_use]
-    pub fn virtual_window(&self, id: NodeId) -> Option<VirtualWindow> {
-        let spec = find_node(&self.root, id)?.virtual_rows?;
-        let scroll_y = self.scroll_offset(id)[1];
-        let viewport_h =
-            self.resolved.iter().find(|n| n.id == id).map_or(spec.viewport_height, |n| {
-                if n.bounds.height > 0.0 {
-                    n.bounds.height
-                } else {
-                    spec.viewport_height
-                }
-            });
-        Some(spec.window_at(scroll_y, viewport_h))
-    }
-
-    /// Returns the active visible row range for a `VirtualRows` container node.
-    #[must_use]
-    pub fn virtual_slice(&self, id: NodeId) -> Option<Range<usize>> {
-        self.virtual_window(id).map(|w| w.visible_range)
-    }
-
     pub fn set_resolved(&mut self, resolved: Vec<ResolvedNode>, stacking: Vec<StackingItem>) {
         self.resolved = resolved;
         self.stacking = stacking;
@@ -223,24 +225,46 @@ impl AppState {
 
     /// Replaces the node tree while keeping IDs, focus, input caret, and scroll offsets alive.
     pub fn set_root(&mut self, mut root: Node) {
+        let mut prev_auto_focus = HashSet::new();
+        collect_auto_focus_ids(&self.root, &mut prev_auto_focus);
         let reset_ids = preserve_root_state(&self.root, &mut root, &self.live_node_ids);
         for id in &reset_ids {
             self.anim_scheduler.clear_node(*id);
             self.anim_overrides.remove(id);
+            self.started_anims.retain(|(nid, _)| nid != id);
+            self.input_history.remove(id);
+            self.input_focus_baseline.remove(id);
         }
         self.skip_prev_state_ids.extend(reset_ids);
         self.root = root;
-        if self.focused.is_some_and(|id| find_node(&self.root, id).is_none()) {
-            self.focused = None;
+        let disabled_or_missing = |root: &Node, id: NodeId| {
+            find_node(root, id).is_none() || super::hit_targets::is_disabled_in_path(root, id)
+        };
+        if self.focused.is_some_and(|id| disabled_or_missing(&self.root, id)) {
+            let prev = self.focused.take();
             self.focus_visible = false;
+            self.last_caret_rect = None;
+            if let Some(id) = prev {
+                self.input_focus_baseline.remove(&id);
+            }
         }
-        if self.hovered.is_some_and(|id| find_node(&self.root, id).is_none()) {
+        if let Some(af_id) = find_new_auto_focus(&self.root, &prev_auto_focus) {
+            self.focused = Some(af_id);
+            self.focus_visible = false;
+            if let Some(n) = find_node(&self.root, af_id)
+                && n.kind == NodeKind::Input
+            {
+                self.input_focus_baseline.insert(af_id, n.value.clone());
+            }
+        }
+        if self.hovered.is_some_and(|id| disabled_or_missing(&self.root, id)) {
             self.hovered = None;
         }
-        if self.active.is_some_and(|id| find_node(&self.root, id).is_none()) {
+        if self.active.is_some_and(|id| disabled_or_missing(&self.root, id)) {
             self.active = None;
         }
         self.scroll_offsets.retain(|id, _| find_node(&self.root, *id).is_some());
+        self.interaction.retain_live(&self.root);
         self.root_classes_dirty = true;
         self.invalidate_styles();
         self.refresh_pseudo_states();
@@ -249,52 +273,5 @@ impl AppState {
 
     pub(super) fn invalidate_styles(&mut self) {
         self.style_cache_epoch = self.style_cache_epoch.wrapping_add(1);
-    }
-
-    pub(super) const fn event_result(
-        &self,
-        needs_redraw: bool,
-        clicked: Option<NodeId>,
-        scrolled: Option<(NodeId, [f32; 2])>,
-        focus_changed: Option<NodeId>,
-    ) -> EventResult {
-        EventResult {
-            needs_redraw,
-            clicked,
-            scrolled,
-            focus_changed,
-            cursor: self.cursor,
-        }
-    }
-
-    pub(super) fn refresh_pseudo_states(&mut self) {
-        self.pseudo_states.clear();
-        if let Some(id) = self.hovered
-            && collect_node_path_ids(&self.root, id, &mut self.path_id_scratch)
-        {
-            for &nid in &self.path_id_scratch {
-                self.pseudo_states.entry(nid).or_default().hovered = true;
-            }
-        }
-        if let Some(id) = self.active
-            && collect_node_path_ids(&self.root, id, &mut self.path_id_scratch)
-        {
-            for &nid in &self.path_id_scratch {
-                self.pseudo_states.entry(nid).or_default().active = true;
-            }
-        }
-        if let Some(id) = self.focused {
-            let entry = self.pseudo_states.entry(id).or_default();
-            entry.focused = true;
-            entry.focus_visible = self.focus_visible;
-        }
-        compute_group_peer_states(&self.root, &mut self.pseudo_states);
-    }
-
-    pub(super) fn focused_is_enabled_input(&self) -> bool {
-        self.focused.is_some_and(|id| {
-            !super::hit_targets::is_disabled_in_path(&self.root, id)
-                && find_node(&self.root, id).is_some_and(|n| n.kind == NodeKind::Input)
-        })
     }
 }

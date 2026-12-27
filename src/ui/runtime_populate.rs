@@ -16,24 +16,29 @@ use super::events::PseudoState;
 use super::node::Node;
 use super::query::effective_tag;
 use super::runtime::{AppState, CachedNodeStyle};
-use super::runtime_anim::queue_style_transitions;
-use super::runtime_style::{
-    input_or_node_text, next_synthetic, push_unique_diagnostics, spacer_style,
-};
-use super::virtual_rows::VirtualRows;
+use super::runtime_anim::{queue_style_animations, queue_style_transitions};
+use super::runtime_style::{input_or_node_text, push_unique_diagnostics};
+use super::runtime_virtual::build_element_summary;
 
 pub(super) struct LayoutBuildCtx<'a> {
     pub(super) sheet: &'a Stylesheet,
     pub(super) rule_index: &'a RuleIndex,
     pub(super) has_sibling_comb: bool,
+    pub(super) has_descendant_pseudo: bool,
     pub(super) reuse_styles: bool,
     pub(super) env: &'a MediaEnv,
     pub(super) pseudo_states: &'a HashMap<NodeId, PseudoState>,
     pub(super) scroll_offsets: &'a HashMap<NodeId, [f32; 2]>,
+    pub(super) resize_overrides: &'a HashMap<NodeId, [f32; 2]>,
+    #[cfg(feature = "media-svg")]
+    pub(super) media_cache: &'a mut super::runtime_media::MediaCache,
+    #[cfg(feature = "media-svg")]
+    pub(super) dpi_scale: f32,
     pub(super) prev_bounds: &'a HashMap<NodeId, Rect>,
     pub(super) prev_styles: &'a HashMap<NodeId, ComputedStyle>,
     pub(super) anim_scheduler: &'a mut AnimationScheduler,
     pub(super) anim_overrides: &'a BTreeMap<NodeId, BTreeMap<String, AnimValue>>,
+    pub(super) started_anims: &'a mut HashSet<(NodeId, String)>,
     pub(super) inline_cache: &'a mut HashMap<String, Vec<Declaration>>,
     pub(super) style_cache: &'a mut HashMap<NodeId, CachedNodeStyle>,
     pub(super) candidate_buf: &'a mut Vec<usize>,
@@ -52,32 +57,14 @@ pub(super) fn populate_layout_node(
     prev_siblings: &[ElementState],
     parent_style: Option<&ComputedStyle>,
     parent_vars: Option<&Arc<BTreeMap<String, String>>>,
-    is_first: bool,
-    is_last: bool,
+    sibling_pos: (usize, usize, usize, usize),
     is_root: bool,
     ctx: &mut LayoutBuildCtx<'_>,
 ) -> Result<ElementState> {
     ctx.live_ids.insert(node.node_id);
     let pseudo = ctx.pseudo_states.get(&node.node_id).copied().unwrap_or_default();
-    let summary = ElementState {
-        tag: effective_tag(node).to_owned(),
-        id: node.element_id.clone(),
-        classes: node.classes.clone(),
-        attrs: node.attrs.clone(),
-        hover: pseudo.hovered,
-        focus: pseudo.focused,
-        focus_visible: pseudo.focus_visible,
-        active: pseudo.active,
-        disabled: node.disabled,
-        checked: node.checked.unwrap_or(false),
-        is_first_child: is_first,
-        is_last_child: is_last,
-        is_root,
-        is_rtl: false,
-        ancestors: Vec::new(),
-        prev_siblings: Vec::new(),
-    };
-    let (mut style, vars) = resolve_or_reuse_style(
+    let summary = build_element_summary(node, pseudo, sibling_pos, is_root);
+    let (mut style, vars, starting_style) = resolve_or_reuse_style(
         node,
         &summary,
         ancestors,
@@ -86,17 +73,46 @@ pub(super) fn populate_layout_node(
         parent_vars,
         ctx,
     );
+    apply_runtime_size_overrides(node, &mut style, ctx.resize_overrides);
     if let Some(prev) = ctx.prev_styles.get(&node.node_id) {
         queue_style_transitions(ctx.anim_scheduler, node.node_id, prev, &style);
+    } else {
+        super::runtime_pseudo_gen::maybe_start_mount_transition(
+            ctx.anim_scheduler,
+            node.node_id,
+            true,
+            starting_style.as_deref(),
+            &mut style,
+        );
     }
+    queue_style_animations(ctx.anim_scheduler, ctx.started_anims, ctx.sheet, node.node_id, &style);
     AppState::apply_active_anim_overrides(ctx.anim_overrides, node.node_id, &mut style);
 
-    if let Some(img) = node.image.as_ref() {
+    #[cfg(not(feature = "media-svg"))]
+    let node_image = node.image.clone();
+    #[cfg(feature = "media-svg")]
+    let mut node_image = node.image.clone();
+    #[cfg(feature = "media-svg")]
+    if node_image.is_none()
+        && let Some(markup) = node.svg.as_deref()
+    {
+        let prev_rect = ctx.prev_bounds.get(&node.node_id).copied().unwrap_or(Rect::ZERO);
+        node_image = ctx.media_cache.resolve_svg(markup, &style, prev_rect, ctx.dpi_scale);
+    }
+    if let Some(img) = node_image.as_ref() {
         ctx.images.insert(node.node_id, Arc::clone(img));
     }
-    if node.children.is_empty() && node.virtual_rows.is_none() {
+    let marker_text = super::runtime_pseudo_gen::marker_text_for(&style, sibling_pos.2);
+    let before_text = style.before_content.clone().filter(|s| !s.is_empty());
+    let after_text = style.after_content.clone().filter(|s| !s.is_empty());
+    let has_pseudo = marker_text.is_some() || before_text.is_some() || after_text.is_some();
+    if node.children.is_empty()
+        && node.virtual_rows.is_none()
+        && node.virtual_heights.is_none()
+        && !has_pseudo
+    {
         let (leaf_style, leaf_text) = input_or_node_text(node, style);
-        let _ = ctx.tree.upsert_leaf(node.node_id, leaf_style, leaf_text, node.image.clone())?;
+        let _ = ctx.tree.upsert_leaf(node.node_id, leaf_style, leaf_text, node_image)?;
         return Ok(summary);
     }
 
@@ -119,36 +135,50 @@ pub(super) fn populate_layout_node(
         });
     }
 
-    let (mut child_ancestors, mut child_ids, mut child_prev) =
-        (ancestors.to_vec(), Vec::new(), Vec::new());
+    let mut child_ancestors = ancestors.to_vec();
     child_ancestors.push(summary.clone());
-    if let Some(spec) = node.virtual_rows {
-        populate_virtual_children(
-            node,
-            spec,
-            &child_ancestors,
-            &mut child_prev,
-            &style,
-            &vars,
-            ctx,
-            &mut child_ids,
-        )?;
-    } else {
-        populate_children(
-            &node.children,
-            &child_ancestors,
-            &mut child_prev,
-            &style,
-            &vars,
-            ctx,
-            &mut child_ids,
-        )?;
-    }
+    let child_ids = super::runtime_pseudo_gen::populate_container_children(
+        node,
+        &style,
+        &vars,
+        &child_ancestors,
+        marker_text,
+        before_text,
+        after_text,
+        ctx,
+    )?;
     if pushed_container {
         ctx.containers.pop();
     }
     let _ = ctx.tree.upsert_container(node.node_id, style, &child_ids)?;
     Ok(summary)
+}
+
+fn apply_runtime_size_overrides(
+    node: &Node,
+    style: &mut ComputedStyle,
+    resize_overrides: &HashMap<NodeId, [f32; 2]>,
+) {
+    if let Some(&[rw, rh]) = resize_overrides.get(&node.node_id) {
+        if matches!(style.resize, crate::ir::ResizeMode::Horizontal | crate::ir::ResizeMode::Both) {
+            style.width = Some(rw);
+        }
+        if matches!(style.resize, crate::ir::ResizeMode::Vertical | crate::ir::ResizeMode::Both) {
+            style.height = Some(rh);
+        }
+    }
+    if node.kind == super::node::NodeKind::Input
+        && node.multiline
+        && style.field_sizing_content
+        && style.height.is_none()
+    {
+        let lines = node.value.lines().count().max(1);
+        let line_px = style.text.line_height.unwrap_or(style.text.font_size * 1.4);
+        #[allow(clippy::cast_precision_loss)]
+        {
+            style.min_height = Some(style.min_height.unwrap_or(0.0).max((lines as f32) * line_px));
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -160,19 +190,22 @@ fn resolve_or_reuse_style(
     parent_style: Option<&ComputedStyle>,
     parent_vars: Option<&Arc<BTreeMap<String, String>>>,
     ctx: &mut LayoutBuildCtx<'_>,
-) -> (ComputedStyle, Arc<BTreeMap<String, String>>) {
+) -> (ComputedStyle, Arc<BTreeMap<String, String>>, Option<Box<ComputedStyle>>) {
     if node.has_explicit_style && node.classes.is_empty() && node.style_inline.is_none() {
-        return (node.style.clone(), parent_vars.cloned().unwrap_or_default());
+        return (node.style.clone(), parent_vars.cloned().unwrap_or_default(), None);
     }
     if ctx.reuse_styles
         && let Some(cached) = ctx.style_cache.get(&node.node_id)
     {
         push_unique_diagnostics(&mut ctx.diagnostics, &cached.diagnostics);
-        return (cached.style.clone(), Arc::clone(&cached.vars));
+        return (cached.style.clone(), Arc::clone(&cached.vars), None);
     }
     let mut elem = summary.clone();
     elem.ancestors = ancestors.to_vec();
     elem.prev_siblings = prev_siblings.to_vec();
+    if ctx.has_descendant_pseudo && !node.children.is_empty() {
+        elem.descendants = super::runtime_virtual::build_descendants(node, ctx.pseudo_states);
+    }
     let mut resolved = resolve_node_style_cow_with_containers(
         ctx.sheet,
         ctx.rule_index,
@@ -205,46 +238,11 @@ fn resolve_or_reuse_style(
             },
         );
     }
-    (resolved.style, resolved.custom_properties)
+    (resolved.style, resolved.custom_properties, resolved.starting_style)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn populate_virtual_children(
-    node: &Node,
-    spec: VirtualRows,
-    child_ancestors: &[ElementState],
-    child_prev: &mut Vec<ElementState>,
-    style: &ComputedStyle,
-    vars: &Arc<BTreeMap<String, String>>,
-    ctx: &mut LayoutBuildCtx<'_>,
-    child_ids: &mut Vec<NodeId>,
-) -> Result<()> {
-    let vh = ctx.prev_bounds.get(&node.node_id).map_or(spec.viewport_height, |r| r.height);
-    let scroll_y = ctx.scroll_offsets.get(&node.node_id).copied().unwrap_or([0.0, 0.0])[1];
-    let win = spec.window_at(scroll_y, vh);
-    if win.top_spacer > 0.0 {
-        let sid = next_synthetic(&mut ctx.synthetic_id);
-        ctx.live_ids.insert(sid);
-        let _ = ctx.tree.upsert_leaf(sid, spacer_style(win.top_spacer), None, None)?;
-        child_ids.push(sid);
-    }
-    let slice = if node.children.len() == spec.total_count {
-        node.children.get(win.visible_range.clone()).unwrap_or(&node.children)
-    } else {
-        &node.children
-    };
-    populate_children(slice, child_ancestors, child_prev, style, vars, ctx, child_ids)?;
-    if win.bottom_spacer > 0.0 {
-        let sid = next_synthetic(&mut ctx.synthetic_id);
-        ctx.live_ids.insert(sid);
-        let _ = ctx.tree.upsert_leaf(sid, spacer_style(win.bottom_spacer), None, None)?;
-        child_ids.push(sid);
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn populate_children(
+pub(super) fn populate_children(
     children: &[Node],
     child_ancestors: &[ElementState],
     child_prev: &mut Vec<ElementState>,
@@ -254,15 +252,23 @@ fn populate_children(
     child_ids: &mut Vec<NodeId>,
 ) -> Result<()> {
     let len = children.len();
+    let mut type_counts: HashMap<&str, usize> = HashMap::new();
+    for c in children {
+        *type_counts.entry(effective_tag(c)).or_insert(0) += 1;
+    }
+    let mut type_seen: HashMap<&str, usize> = HashMap::new();
     for (i, child) in children.iter().enumerate() {
+        let tag = effective_tag(child);
+        let t_idx = *type_seen.get(tag).unwrap_or(&0);
+        let t_cnt = *type_counts.get(tag).unwrap_or(&1);
+        type_seen.insert(tag, t_idx + 1);
         let c_elem = populate_layout_node(
             child,
             child_ancestors,
             child_prev,
             Some(style),
             Some(vars),
-            i == 0,
-            i + 1 == len,
+            (i, len, t_idx, t_cnt),
             false,
             ctx,
         )?;

@@ -1,37 +1,36 @@
 //! Rich text measurement and shaping bridge backed by `parley`.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 
-use parley::fontique::Blob;
-use parley::{
-    AlignmentOptions, FontContext, FontFamily, FontFeatures, FontStyle, FontWeight, Layout,
-    LayoutContext, LineHeight, StyleProperty,
-};
+use parley::{FontContext, LayoutContext};
 
-use crate::ir::{TextStyle, WhiteSpace};
+use crate::ir::TextStyle;
+pub use crate::layout::text_builder::{
+    build_parley_layout, build_parley_layout_with_indent, register_font_bytes,
+};
 pub use crate::layout::text_layout::{
     PAINT_WRAP_EPSILON, measure_input_caret_and_selection, resolve_text_layout,
+    resolve_text_layout_with_indent,
 };
 pub use crate::layout::text_metrics::{
-    TextDirection, TextMetrics, compute_half_leading, expand_tabs, sanitize_dpi_scale,
+    TextDirection, TextMetrics, apply_text_transform, compute_half_leading, expand_tabs,
+    sanitize_dpi_scale,
 };
-use crate::layout::text_metrics::{
-    TextMeasureKey, build_font_features, extract_metrics, map_alignment, map_overflow_wrap,
-};
+use crate::layout::text_metrics::{TextMeasureKey, extract_metrics};
+pub use crate::layout::text_wrap::{apply_hyphens, format_list_marker, pixel_to_byte_offset};
 
 /// Maximum number of cached [`TextMetrics`] entries retained by [`TextMeasurer`].
 pub const MAX_TEXT_MEASURE_ENTRIES: usize = 2048;
 
 /// Reusable `parley` font/layout contexts with bounded LRU measurement caching and DPI scaling.
 pub struct TextMeasurer {
-    font_ctx: FontContext,
-    layout_ctx: LayoutContext<()>,
+    pub(super) font_ctx: FontContext,
+    pub(super) layout_ctx: LayoutContext<()>,
     cache: HashMap<TextMeasureKey, (TextMetrics, u64)>,
     cache_clock: u64,
     cache_hits: u64,
     cache_misses: u64,
-    dpi_scale: f32,
+    pub(super) dpi_scale: f32,
 }
 
 impl Default for TextMeasurer {
@@ -94,6 +93,54 @@ impl TextMeasurer {
         self.cache_misses = 0;
     }
 
+    /// Moves a UTF-8 byte cursor one visual grapheme cluster or word using `parley`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn move_cursor_visual(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        direction: TextDirection,
+        byte_index: usize,
+        forward: bool,
+        by_word: bool,
+    ) -> usize {
+        crate::layout::text_wrap::move_cursor_visual(
+            &mut self.font_ctx,
+            &mut self.layout_ctx,
+            text,
+            style,
+            max_width,
+            direction,
+            self.dpi_scale,
+            byte_index,
+            forward,
+            by_word,
+        )
+    }
+
+    /// Returns the UTF-8 byte offset nearest logical point `(x, y)` inside `max_width` text.
+    pub fn pixel_to_byte_offset(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        x: f32,
+        y: f32,
+    ) -> usize {
+        crate::layout::text_wrap::pixel_to_byte_offset(
+            &mut self.font_ctx,
+            &mut self.layout_ctx,
+            text,
+            style,
+            max_width,
+            x,
+            y,
+            TextDirection::Auto,
+            self.dpi_scale,
+        )
+    }
+
     /// Computes logical input caret and selection rectangles using `parley` cluster geometry.
     #[allow(clippy::too_many_arguments)]
     pub fn measure_input_caret_and_selection(
@@ -133,7 +180,7 @@ impl TextMeasurer {
         style: &TextStyle,
         max_advance: Option<f32>,
         direction: TextDirection,
-    ) -> Layout<()> {
+    ) -> parley::Layout<()> {
         build_parley_layout(
             &mut self.font_ctx,
             &mut self.layout_ctx,
@@ -171,7 +218,15 @@ impl TextMeasurer {
         }
         self.cache_misses = self.cache_misses.saturating_add(1);
         let layout = self.build_layout(text, style, max_advance, direction);
-        let metrics = extract_metrics(&layout, style.line_height, scale);
+        let mut metrics = extract_metrics(&layout, style.line_height, scale);
+        if style.text_box_trim != crate::ir::TextBoxTrim::None {
+            let (trim_top, trim_bottom) = crate::layout::text_wrap::compute_text_box_trim(
+                &layout,
+                style.text_box_trim,
+                style.text_box_edge,
+            );
+            metrics.height = (metrics.height - (trim_top + trim_bottom) / scale).max(0.0);
+        }
         if self.cache.len() >= MAX_TEXT_MEASURE_ENTRIES {
             self.evict_oldest_quarter();
         }
@@ -207,81 +262,4 @@ impl TextMeasurer {
         let metrics = self.measure_cached(text, style, max_advance, TextDirection::Auto);
         (metrics.width, metrics.height)
     }
-}
-
-/// Registers raw font bytes (TTF/OTF/TTC) into a `parley::FontContext`, returning the number of
-/// registered font faces.
-pub fn register_font_bytes(font_ctx: &mut FontContext, bytes: Vec<u8>) -> usize {
-    if bytes.is_empty() {
-        return 0;
-    }
-    let registered = font_ctx.collection.register_fonts(Blob::from(bytes), None);
-    registered.iter().map(|(_, faces)| faces.len()).sum()
-}
-
-/// Shared `parley` shaping and line-breaking builder used identically by layout and paint.
-#[allow(clippy::too_many_arguments)]
-pub fn build_parley_layout(
-    font_ctx: &mut FontContext,
-    layout_ctx: &mut LayoutContext<()>,
-    text: &str,
-    style: &TextStyle,
-    max_advance: Option<f32>,
-    direction: TextDirection,
-    scale: f32,
-    paint_slack: f32,
-) -> Layout<()> {
-    let eff_scale = sanitize_dpi_scale(scale);
-    let expanded = expand_tabs(text, style.tab_size);
-    let owned_features = build_font_features(&style.features);
-    let line_height = style
-        .line_height
-        .filter(|lh| lh.is_finite() && *lh > 0.0)
-        .map_or(LineHeight::NORMAL, LineHeight::Absolute);
-    let font_style = if style.italic {
-        FontStyle::Italic
-    } else {
-        FontStyle::Normal
-    };
-    let font_weight = FontWeight::new(f32::from(style.font_weight.clamp(1, 1000)));
-    let font_size = if style.font_size.is_finite() && style.font_size > 0.0 {
-        style.font_size
-    } else {
-        16.0
-    };
-    let letter_spacing = if style.letter_spacing.is_finite() {
-        style.letter_spacing
-    } else {
-        0.0
-    };
-
-    let mut builder = layout_ctx.ranged_builder(font_ctx, &expanded, eff_scale, true);
-    builder.set_base_direction(direction.to_parley());
-    builder.push_default(StyleProperty::FontSize(font_size));
-    builder.push_default(StyleProperty::FontWeight(font_weight));
-    builder.push_default(StyleProperty::FontStyle(font_style));
-    builder.push_default(StyleProperty::LineHeight(line_height));
-    builder.push_default(StyleProperty::LetterSpacing(letter_spacing));
-    builder.push_default(StyleProperty::OverflowWrap(map_overflow_wrap(style.overflow_wrap)));
-    if let Some(family) = style.font_family.as_deref() {
-        builder.push_default(StyleProperty::FontFamily(FontFamily::Source(Cow::Borrowed(family))));
-    }
-    if !owned_features.is_empty() {
-        builder.push_default(StyleProperty::FontFeatures(FontFeatures::List(Cow::Borrowed(
-            &owned_features,
-        ))));
-    }
-
-    let mut layout = builder.build(&expanded);
-    let break_width = match style.white_space {
-        WhiteSpace::Nowrap | WhiteSpace::Pre => None,
-        WhiteSpace::Normal => max_advance
-            .filter(|w| w.is_finite() && *w >= 0.0)
-            .map(|w| (w + paint_slack) * eff_scale),
-    };
-    if break_width.is_some() {
-        layout.set_alignment(map_alignment(style.text_align), AlignmentOptions::default());
-    }
-    layout.break_all_lines(break_width);
-    layout
 }

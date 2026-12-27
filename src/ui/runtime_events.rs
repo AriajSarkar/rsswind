@@ -1,38 +1,50 @@
 //! Pointer, wheel, focus, click, double-click, right-click, and scroll dispatch for [`AppState`].
 
-use std::time::{Duration, Instant};
-
 use crate::ir::{CursorKind, NodeId};
 
 use super::events::{EventResult, clamp_scroll, cycle_focus, hit_test};
 use super::hit_targets::{
-    dispatch_input_key_event, fill_hover_sensitive_key, find_click_target, find_focus_target,
-    find_right_click_target, is_disabled_in_path, should_drag_window,
+    fill_hover_sensitive_key, find_click_target, find_focus_target, find_right_click_target,
+    is_disabled_in_path, should_drag_window,
 };
-use super::node::{KeyCode, KeyEvent, WindowAction};
-use super::query::{
-    find_node, find_node_path, find_scrollable_ancestor, find_scrollable_node, tab_order,
-};
+use super::node::WindowAction;
+use super::query::{find_node, find_scrollable_node};
 use super::runtime::AppState;
 
-const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(500);
+pub(super) const DOUBLE_CLICK_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl AppState {
     pub fn pointer_move(&mut self, x: f32, y: f32) -> EventResult {
+        if let Some(res) = self.try_resize_drag_move(x, y) {
+            return res;
+        }
+        if let Some(res) = self.try_scrollbar_drag_move(x, y) {
+            return res;
+        }
+        if let Some(res) = self.try_text_drag_move(x, y) {
+            return res;
+        }
+        let sb_changed = self.update_scrollbar_hover(x, y);
         let hit = hit_test(&self.resolved, &self.stacking, x, y);
-        let cursor = hit.and_then(|id| self.resolved.iter().find(|n| n.id == id)).map_or(
-            CursorKind::Default,
-            |n| {
-                if is_disabled_in_path(&self.root, n.id) {
-                    CursorKind::NotAllowed
-                } else {
-                    n.style.cursor
-                }
-            },
-        );
+        let cursor = if self.interaction.hovered_scrollbar.is_some() {
+            CursorKind::Default
+        } else if let Some(rc) = self.resize_handle_cursor_at(x, y) {
+            rc
+        } else {
+            hit.and_then(|id| self.resolved.iter().find(|n| n.id == id)).map_or(
+                CursorKind::Default,
+                |n| {
+                    if is_disabled_in_path(&self.root, n.id) {
+                        CursorKind::NotAllowed
+                    } else {
+                        n.style.cursor
+                    }
+                },
+            )
+        };
         let hover_changed = self.hovered != hit;
         let cursor_changed = self.cursor != cursor;
-        if !hover_changed && !cursor_changed {
+        if !hover_changed && !cursor_changed && !sb_changed {
             return self.event_result(false, None, None, None);
         }
         if let Some(prev_id) = self.hovered {
@@ -51,8 +63,10 @@ impl AppState {
             .cached_rule_index
             .as_ref()
             .is_some_and(crate::css::RuleIndex::has_interactive_rules);
-        let needs_redraw =
-            cursor_changed || has_raw_interactive || self.hover_key_prev != self.hover_key_next;
+        let needs_redraw = sb_changed
+            || cursor_changed
+            || has_raw_interactive
+            || self.hover_key_prev != self.hover_key_next;
         self.refresh_pseudo_states();
         if needs_redraw {
             self.invalidate_styles();
@@ -62,7 +76,23 @@ impl AppState {
     }
 
     pub fn pointer_down(&mut self, x: f32, y: f32) -> EventResult {
+        self.pointer_down_with_mods(x, y, false)
+    }
+
+    pub fn pointer_down_with_mods(&mut self, x: f32, y: f32, shift: bool) -> EventResult {
+        if let Some(res) = self.try_resize_pointer_down(x, y) {
+            return res;
+        }
+        if let Some(res) = self.try_scrollbar_pointer_down(x, y) {
+            return res;
+        }
         let hit = hit_test(&self.resolved, &self.stacking, x, y);
+        let dismissed = self.dismiss_popovers_outside(hit);
+        if let Some(id) = hit {
+            self.record_click_streak(id);
+        } else {
+            self.interaction.click_streak = None;
+        }
         let prev = (self.active, self.focused, self.focus_visible);
         self.active = hit.filter(|id| !is_disabled_in_path(&self.root, *id)).and_then(|id| {
             find_click_target(&self.root, id, &mut self.path_id_scratch).or(Some(id))
@@ -72,17 +102,29 @@ impl AppState {
         if hit.is_some_and(|id| should_drag_window(&self.root, id)) {
             self.window_actions.push(WindowAction::DragWindow);
         }
+        let text_changed = self.handle_text_pointer_down(hit, x, y, shift);
         let focus_changed = (self.focused != prev.1).then_some(self.focused).flatten();
-        let changed = prev != (self.active, self.focused, self.focus_visible);
+        let changed =
+            dismissed || text_changed || prev != (self.active, self.focused, self.focus_visible);
         if changed {
             self.refresh_pseudo_states();
             self.invalidate_styles();
             self.dirty = true;
         }
+        self.notify_focus_transition(prev.1, self.focused);
         self.event_result(changed, None, None, focus_changed)
     }
 
     pub fn pointer_up(&mut self, x: f32, y: f32) -> EventResult {
+        let ended_capture = self.release_resize_drag() | self.release_scrollbar_drag();
+        let ended_text = self.release_text_drag();
+        if ended_capture {
+            self.active = None;
+            self.refresh_pseudo_states();
+            self.invalidate_styles();
+            self.dirty = true;
+            return self.event_result(true, None, None, None);
+        }
         let hit = hit_test(&self.resolved, &self.stacking, x, y);
         let pressed = self.active.take();
         let release_target =
@@ -99,7 +141,7 @@ impl AppState {
         if let Some(id) = clicked {
             self.trigger_click_and_dblclick(id);
         }
-        let changed = pressed.is_some();
+        let changed = pressed.is_some() || ended_text;
         if changed {
             self.refresh_pseudo_states();
             self.invalidate_styles();
@@ -127,13 +169,7 @@ impl AppState {
     }
 
     pub fn wheel_scroll(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> EventResult {
-        let hit = hit_test(&self.resolved, &self.stacking, x, y);
-        let Some((target_id, content, viewport)) =
-            hit.and_then(|id| find_scrollable_ancestor(&self.resolved, id))
-        else {
-            return self.event_result(false, None, None, None);
-        };
-        self.apply_scroll(target_id, content, viewport, dx, dy)
+        self.wheel_scroll_with_chaining(x, y, dx, dy)
     }
 
     /// Scrolls the specified node (or its nearest scrollable ancestor) by `(dx, dy)`.
@@ -155,9 +191,10 @@ impl AppState {
     }
 
     pub fn key_tab(&mut self, reverse: bool) -> EventResult {
-        let order = tab_order(&self.root);
-        let next = cycle_focus(&order, self.focused, reverse);
-        let changed = next != self.focused || (next.is_some() && !self.focus_visible);
+        let order = super::runtime_popover::tab_order_with_modal(&self.root);
+        let prev = self.focused;
+        let next = cycle_focus(&order, prev, reverse);
+        let changed = next != prev || (next.is_some() && !self.focus_visible);
         self.focused = next;
         self.focus_visible = next.is_some();
         if changed {
@@ -165,6 +202,7 @@ impl AppState {
             self.invalidate_styles();
             self.dirty = true;
         }
+        self.notify_focus_transition(prev, next);
         self.event_result(changed, None, None, changed.then_some(next).flatten())
     }
 
@@ -176,11 +214,26 @@ impl AppState {
     }
 
     pub fn set_focus(&mut self, id: Option<NodeId>, visible: bool) {
-        self.focused = id.filter(|target| find_node(&self.root, *target).is_some());
+        let prev = self.focused;
+        self.focused = id.filter(|target| {
+            find_node(&self.root, *target).is_some() && !is_disabled_in_path(&self.root, *target)
+        });
         self.focus_visible = self.focused.is_some() && visible;
         self.refresh_pseudo_states();
         self.invalidate_styles();
         self.dirty = true;
+        self.notify_focus_transition(prev, self.focused);
+    }
+
+    pub(super) fn scroll_target_by(
+        &mut self,
+        target_id: NodeId,
+        content: [f32; 2],
+        viewport: [f32; 2],
+        dx: f32,
+        dy: f32,
+    ) -> EventResult {
+        self.apply_scroll(target_id, content, viewport, dx, dy)
     }
 
     fn apply_scroll(
@@ -220,55 +273,13 @@ impl AppState {
 
     fn trigger_click_and_dblclick(&mut self, id: NodeId) {
         self.trigger_click(id);
-        let now = Instant::now();
-        let is_dbl = self.last_click.is_some_and(|(prev, when)| {
-            prev == id && now.duration_since(when) <= DOUBLE_CLICK_WINDOW
+        let is_dbl = self.interaction.click_streak.is_some_and(|(prev, when, n)| {
+            prev == id && n == 2 && when.elapsed() <= DOUBLE_CLICK_WINDOW
         });
-        if is_dbl {
-            self.last_click = None;
-            if let Some(handler) = find_node(&self.root, id).and_then(|n| n.on_double_click.clone())
-            {
-                handler(id);
-            }
-        } else {
-            self.last_click = Some((id, now));
-        }
-    }
-
-    /// Dispatches a key press: focused-node bubbling `on_key`, global `on_key`, then builtins.
-    pub fn handle_key_event(&mut self, ev: &KeyEvent) -> EventResult {
-        if let Some(focused_id) = self.focused {
-            let mut handlers = Vec::new();
-            let _ = find_node_path(&self.root, focused_id, &mut |n| {
-                if let Some(h) = n.on_key.clone() {
-                    handlers.push(h);
-                }
-            });
-            for handler in handlers {
-                if handler(ev) {
-                    self.dirty = true;
-                    return self.event_result(true, None, None, None);
-                }
-            }
-        }
-        if let Some(global) = self.global_on_key.clone()
-            && global(ev)
+        if is_dbl
+            && let Some(handler) = find_node(&self.root, id).and_then(|n| n.on_double_click.clone())
         {
-            self.dirty = true;
-            return self.event_result(true, None, None, None);
+            handler(id);
         }
-        if ev.key == KeyCode::Tab {
-            return self.key_tab(ev.shift);
-        }
-        if ev.key == KeyCode::Escape {
-            return self.key_escape();
-        }
-        if self.focused_is_input() {
-            return dispatch_input_key_event(self, ev);
-        }
-        if matches!(ev.key, KeyCode::Enter | KeyCode::Space) {
-            return self.key_activate();
-        }
-        self.event_result(false, None, None, None)
     }
 }

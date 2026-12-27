@@ -85,7 +85,7 @@ impl CornerRadii {
     }
 }
 
-/// Stroke style for borders and outlines.
+/// Stroke style for borders, outlines, and text decorations.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum LineStyle {
     #[default]
@@ -93,6 +93,8 @@ pub enum LineStyle {
     Solid,
     Dashed,
     Dotted,
+    Double,
+    Wavy,
 }
 
 /// Single border edge specification.
@@ -121,39 +123,67 @@ pub struct Outline {
     pub style: LineStyle,
 }
 
-/// 2D affine transform components (`scale` defaults to `1.0`).
+/// 2D/3D CSS transform components (`scale` defaults to `1.0`, `origin` defaults to `0.5`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform2D {
     pub translate_x: f32,
     pub translate_y: f32,
+    pub translate_z: f32,
     /// Relative translation fraction of element size (`-0.5` = `-50%`).
     pub translate_x_pct: f32,
     pub translate_y_pct: f32,
     pub scale_x: f32,
     pub scale_y: f32,
+    pub scale_z: f32,
     pub rotate_deg: f32,
+    pub rotate_x_deg: f32,
+    pub rotate_y_deg: f32,
+    pub skew_x_deg: f32,
+    pub skew_y_deg: f32,
+    pub perspective_px: f32,
+    pub matrix3d: Option<[f32; 16]>,
+    pub origin_x: f32,
+    pub origin_y: f32,
 }
 
 impl Transform2D {
     pub const IDENTITY: Self = Self {
         translate_x: 0.0,
         translate_y: 0.0,
+        translate_z: 0.0,
         translate_x_pct: 0.0,
         translate_y_pct: 0.0,
         scale_x: 1.0,
         scale_y: 1.0,
+        scale_z: 1.0,
         rotate_deg: 0.0,
+        rotate_x_deg: 0.0,
+        rotate_y_deg: 0.0,
+        skew_x_deg: 0.0,
+        skew_y_deg: 0.0,
+        perspective_px: 0.0,
+        matrix3d: None,
+        origin_x: 0.5,
+        origin_y: 0.5,
     };
 
     #[must_use]
     pub fn is_identity(self) -> bool {
         self.translate_x == 0.0
             && self.translate_y == 0.0
+            && self.translate_z == 0.0
             && self.translate_x_pct == 0.0
             && self.translate_y_pct == 0.0
             && (self.scale_x - 1.0).abs() <= f32::EPSILON
             && (self.scale_y - 1.0).abs() <= f32::EPSILON
+            && (self.scale_z - 1.0).abs() <= f32::EPSILON
             && self.rotate_deg == 0.0
+            && self.rotate_x_deg == 0.0
+            && self.rotate_y_deg == 0.0
+            && self.skew_x_deg == 0.0
+            && self.skew_y_deg == 0.0
+            && self.perspective_px == 0.0
+            && self.matrix3d.is_none()
     }
 }
 

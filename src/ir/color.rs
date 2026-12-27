@@ -108,24 +108,41 @@ pub struct GradientStop {
     pub position: f32,
 }
 
+/// Polar hue interpolation arc shared across CSS color-mix, gradients, and animations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum HueArc {
+    #[default]
+    Shorter,
+    Longer,
+    Increasing,
+    Decreasing,
+}
+
 /// CSS linear, radial, or conic gradient definition.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Gradient {
     Linear {
         angle_deg: f32,
         space: ColorSpace,
+        hue_arc: HueArc,
+        repeating: bool,
         stops: Vec<GradientStop>,
     },
     Radial {
         center: [f32; 2],
         radius: f32,
+        radial_circle: bool,
         space: ColorSpace,
+        hue_arc: HueArc,
+        repeating: bool,
         stops: Vec<GradientStop>,
     },
     Conic {
         from_angle_deg: f32,
         center: [f32; 2],
         space: ColorSpace,
+        hue_arc: HueArc,
+        repeating: bool,
         stops: Vec<GradientStop>,
     },
 }

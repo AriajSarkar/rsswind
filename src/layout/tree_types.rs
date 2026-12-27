@@ -8,42 +8,14 @@ use taffy::prelude::*;
 use taffy::{LayoutInput, LayoutOutput, compute_leaf_layout};
 
 use crate::error::{Result, RsswindError};
-use crate::ir::{ComputedStyle, NodeId, Rect, ResolvedNode, RgbaImage, StackingItem};
+use crate::ir::{ComputedStyle, DisplayMode, NodeId, Rect, ResolvedNode, RgbaImage, StackingItem};
 use crate::layout::scroll::apply_scroll_clip_and_positioning;
 use crate::layout::scrollbar::ScrollbarGeometry;
 use crate::layout::stacking::build_stacking_order;
-use crate::layout::style_convert::{sanitize_zoom, scale_text_style, to_taffy_style};
+use crate::layout::style_convert::scale_text_style;
 use crate::layout::text::TextMeasurer;
 
-pub(crate) fn make_leaf_entry(
-    taffy: &mut TaffyTree<NodeId>,
-    id: NodeId,
-    style: ComputedStyle,
-    text: Option<String>,
-    image: Option<Arc<RgbaImage>>,
-) -> Result<TreeEntry> {
-    let zoom = sanitize_zoom(style.zoom);
-    let taffy_id = taffy
-        .new_leaf_with_context(to_taffy_style(&style, zoom), id)
-        .map_err(|err| map_taffy_error(&err))?;
-    Ok(TreeEntry {
-        taffy_id,
-        parent: None,
-        children: Vec::new(),
-        style,
-        text,
-        image,
-        effective_zoom: zoom,
-        dirty: true,
-        last_bounds: Rect::ZERO,
-    })
-}
-
-pub(crate) fn map_taffy_error(err: &taffy::TaffyError) -> RsswindError {
-    RsswindError::Layout {
-        message: err.to_string(),
-    }
-}
+pub(crate) use crate::layout::tree_edges::{make_leaf_entry, map_taffy_error};
 
 /// Width and height of a container node for height-aware `@container-size` queries (Tailwind v4.3).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -124,6 +96,11 @@ pub(crate) fn run_taffy_compute<S: BuildHasher>(
     let hits_before = text_measurer.cache_hits();
     let misses_before = text_measurer.cache_misses();
     let mut measure_calls = 0usize;
+    let saved_intrinsic =
+        super::intrinsic_limits::apply_intrinsic_limits(taffy, entries, text_measurer, viewport);
+    if !saved_intrinsic.is_empty() {
+        let _ = taffy.mark_dirty(root_taffy);
+    }
     let available = Size {
         width: AvailableSpace::Definite(viewport.width),
         height: AvailableSpace::Definite(viewport.height),
@@ -133,9 +110,23 @@ pub(crate) fn run_taffy_compute<S: BuildHasher>(
             measure_entry(inputs, style, ctx, entries, text_measurer, &mut measure_calls)
         })
         .map_err(|err| map_taffy_error(&err))?;
-
+    let saved_subgrid = super::subgrid::run_subgrid_passes(
+        taffy,
+        entries,
+        root_taffy,
+        available,
+        text_measurer,
+        &mut measure_calls,
+    );
     let mut nodes = Vec::with_capacity(order_len);
     collect_resolved(taffy, entries, root_id, viewport.x, viewport.y, &mut nodes)?;
+    if let Some(sub_saved) = saved_subgrid {
+        super::intrinsic_limits::restore_styles(taffy, entries, sub_saved);
+    }
+    if !saved_intrinsic.is_empty() {
+        super::intrinsic_limits::restore_styles(taffy, entries, saved_intrinsic);
+    }
+    super::last_baseline::apply_last_baseline_alignment(&mut nodes, text_measurer);
     let scrollbars = apply_scroll_clip_and_positioning(&mut nodes, viewport, scroll_offsets);
     for node in &nodes {
         if let Some(entry) = entries.get_mut(&node.id) {
@@ -180,6 +171,29 @@ pub(crate) fn measure_entry(
                 return Size::ZERO;
             };
             let Some(text) = entry.text.as_deref() else {
+                if let Some(image) = entry.image.as_deref() {
+                    *measure_calls = measure_calls.saturating_add(1);
+                    #[allow(clippy::cast_precision_loss)]
+                    let (iw, ih) = (
+                        image.width as f32 * entry.effective_zoom,
+                        image.height as f32 * entry.effective_zoom,
+                    );
+                    let aspect = if ih > 0.0 {
+                        iw / ih
+                    } else {
+                        1.0
+                    };
+                    let width = known_dimensions
+                        .width
+                        .unwrap_or_else(|| known_dimensions.height.map_or(iw, |h| h * aspect));
+                    let height = known_dimensions.height.unwrap_or_else(|| {
+                        known_dimensions.width.map_or(ih, |w| w / aspect.max(1e-4))
+                    });
+                    return Size {
+                        width,
+                        height,
+                    };
+                }
                 return Size::ZERO;
             };
             *measure_calls = measure_calls.saturating_add(1);
@@ -192,7 +206,8 @@ pub(crate) fn measure_entry(
                 AvailableSpace::MaxContent => None,
             };
             let scaled = scale_text_style(&entry.style.text, entry.effective_zoom);
-            let (w, h) = text_measurer.measure_size(text, &scaled, max_advance);
+            let indent = entry.style.text_indent * entry.effective_zoom;
+            let (w, h) = text_measurer.measure_size_with_indent(text, &scaled, max_advance, indent);
             Size {
                 width: known_dimensions.width.unwrap_or(w),
                 height: known_dimensions.height.unwrap_or(h),
@@ -230,12 +245,17 @@ fn collect_resolved_inner(
     let entry = entries.get(&id).ok_or_else(|| RsswindError::Layout {
         message: format!("unknown node id {}", id.0),
     })?;
-    let layout = taffy.layout(entry.taffy_id).map_err(|err| map_taffy_error(&err))?;
-    let bounds = Rect {
-        x: origin_x + layout.location.x,
-        y: origin_y + layout.location.y,
-        width: layout.size.width,
-        height: layout.size.height,
+    let (bounds, cx, cy) = if entry.style.display == DisplayMode::Contents {
+        (Rect::ZERO, origin_x, origin_y)
+    } else {
+        let l = taffy.layout(entry.taffy_id).map_err(|err| map_taffy_error(&err))?;
+        let r = Rect {
+            x: origin_x + l.location.x,
+            y: origin_y + l.location.y,
+            width: l.size.width,
+            height: l.size.height,
+        };
+        (r, r.x, r.y)
     };
     out.push(ResolvedNode {
         id,
@@ -249,8 +269,8 @@ fn collect_resolved_inner(
         image: entry.image.clone(),
         children: entry.children.clone(),
     });
-    for &child_id in &entry.children {
-        collect_resolved_inner(taffy, entries, child_id, bounds.x, bounds.y, visited, out)?;
+    for &cid in &entry.children {
+        collect_resolved_inner(taffy, entries, cid, cx, cy, visited, out)?;
     }
     Ok(())
 }

@@ -1,10 +1,14 @@
 //! Platform GPU backend preferences, adapter selection, pipeline caching, and `vello_gpu` renderer.
-//!
-//! Vulkan is primary on Linux and Windows, native Metal is primary on macOS, DX12 is a
-//! Windows fallback, and `vello_cpu` provides the software fallback for headless or
-//! GPU-less environments.
 
 pub mod adapter;
+#[cfg(feature = "gpu")]
+mod backdrop_replace_gpu;
+#[cfg(feature = "gpu")]
+mod blend_gpu;
+#[cfg(feature = "gpu")]
+mod blur_gpu;
+#[cfg(feature = "gpu")]
+mod color_filter_gpu;
 #[cfg(feature = "gpu")]
 mod display_list_gpu;
 #[cfg(feature = "gpu")]
@@ -12,38 +16,98 @@ mod display_list_gpu_backdrop;
 #[cfg(feature = "gpu")]
 mod display_list_gpu_backdrop_pass;
 #[cfg(feature = "gpu")]
+mod display_list_gpu_bg;
+#[cfg(feature = "gpu")]
 mod display_list_gpu_effects;
 #[cfg(feature = "gpu")]
+mod display_list_gpu_encode;
+#[cfg(feature = "gpu")]
+mod display_list_gpu_gradient;
+#[cfg(feature = "gpu")]
 mod display_list_gpu_helpers;
+#[cfg(feature = "gpu")]
+mod display_list_gpu_shadow;
+#[cfg(feature = "gpu")]
+mod display_list_gpu_stroke;
 #[cfg(feature = "gpu")]
 mod display_list_gpu_text;
 #[cfg(feature = "gpu")]
 mod image_cache;
+#[cfg(feature = "gpu")]
+mod luminance_mask_gpu;
 mod pci_power;
 #[cfg(feature = "gpu")]
 pub mod pipeline_cache;
 #[cfg(feature = "gpu")]
+mod pooled_composite;
+#[cfg(feature = "gpu")]
+mod pooled_layer;
+#[cfg(feature = "gpu")]
+mod pooled_pass;
+#[cfg(feature = "gpu")]
+mod pooled_shadow;
+#[cfg(feature = "gpu")]
 pub mod readback;
 #[cfg(feature = "gpu")]
 pub mod renderer;
+#[cfg(feature = "gpu")]
+mod rt_pool;
+#[cfg(feature = "gpu")]
+mod subpixel_cache;
+#[cfg(feature = "gpu")]
+mod subpixel_gpu;
+#[cfg(feature = "gpu")]
+mod subpixel_pass;
 pub use self::pci_power::{
     recommended_icd_hint, recommended_icd_hint_for_vendors, recommended_icd_hint_in,
 };
 #[cfg(test)]
+#[path = "test/core.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "test/effects.rs"]
 mod tests_effects;
 #[cfg(test)]
+#[path = "test/parity.rs"]
 mod tests_parity;
 #[cfg(test)]
+#[path = "test/parity_effects.rs"]
+mod tests_parity_effects;
+#[cfg(test)]
+#[path = "test/parity_layers.rs"]
+mod tests_parity_layers;
+#[cfg(test)]
+#[path = "test/parity_text.rs"]
+mod tests_parity_text;
+#[cfg(test)]
+#[path = "test/phase2b.rs"]
+mod tests_phase2b;
+#[cfg(test)]
+#[path = "test/phase5.rs"]
+mod tests_phase5;
+#[cfg(test)]
+#[path = "test/phase6.rs"]
+mod tests_phase6;
+#[cfg(test)]
+#[path = "test/phase7.rs"]
+mod tests_phase7;
+#[cfg(test)]
+#[path = "test/phase8.rs"]
+mod tests_phase8;
+#[cfg(test)]
+#[path = "test/phase8_opacity.rs"]
+mod tests_phase8_opacity;
+#[cfg(test)]
+#[path = "test/power.rs"]
 mod tests_power;
 #[cfg(feature = "gpu")]
 mod text_cache;
 
+use self::adapter::push_unique;
 #[cfg(feature = "gpu")]
 pub use self::adapter::{
     AcquiredAdapter, acquire_adapter, acquire_adapter_blocking, acquire_adapter_on,
-    candidate_from_wgpu_info, create_instance,
+    candidate_from_wgpu_info, create_instance, to_wgpu_backends,
 };
 pub use self::adapter::{
     AdapterCandidate, AdapterKind, SelectedAdapterInfo, classify_adapter,
@@ -185,24 +249,6 @@ impl GpuBackendPreference {
             push_unique(&mut ordered, GpuBackend::CpuFallback);
         }
         ordered
-    }
-}
-
-fn push_unique(list: &mut Vec<GpuBackend>, candidate: GpuBackend) {
-    if !list.contains(&candidate) {
-        list.push(candidate);
-    }
-}
-
-/// Converts a [`GpuBackend`] into the corresponding `wgpu::Backends` bitflags.
-#[cfg(feature = "gpu")]
-#[must_use]
-pub const fn to_wgpu_backends(backend: GpuBackend) -> wgpu::Backends {
-    match backend {
-        GpuBackend::Vulkan => wgpu::Backends::VULKAN,
-        GpuBackend::Metal => wgpu::Backends::METAL,
-        GpuBackend::Dx12 => wgpu::Backends::DX12,
-        GpuBackend::CpuFallback => wgpu::Backends::empty(),
     }
 }
 

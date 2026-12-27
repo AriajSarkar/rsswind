@@ -8,6 +8,7 @@ use crate::ir::Color;
 use super::Stylesheet;
 use super::color::gamut_map_oklch;
 use super::palette_data::{CORE_TOKENS, PALETTE, SHADES};
+use super::palette_data_extra::EXTRA_PALETTE;
 
 const MAX_VAR_DEPTH: usize = 16;
 
@@ -18,7 +19,7 @@ pub fn default_theme_tokens() -> BTreeMap<String, String> {
     for (k, v) in CORE_TOKENS {
         map.insert((*k).to_owned(), (*v).to_owned());
     }
-    for (name, triples) in PALETTE {
+    for (name, triples) in PALETTE.iter().chain(EXTRA_PALETTE.iter()) {
         for (shade, (l, c, h)) in SHADES.iter().zip(triples.iter()) {
             map.insert(format!("--color-{name}-{shade}"), format!("oklch({l} {c} {h})"));
         }
@@ -36,7 +37,10 @@ pub fn palette_color(name: &str, shade: u16) -> Option<Color> {
         return Some(Color::BLACK);
     }
     let idx = SHADES.iter().position(|s| *s == shade)?;
-    let (_, triples) = PALETTE.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))?;
+    let (_, triples) = PALETTE
+        .iter()
+        .chain(EXTRA_PALETTE.iter())
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))?;
     let (l, c, h) = triples[idx];
     Some(gamut_map_oklch(l, c, h, 1.0))
 }
@@ -82,7 +86,16 @@ fn resolve_vars_inner<'a>(
     depth: usize,
     stack: &mut Vec<&'a str>,
 ) -> String {
-    if depth >= MAX_VAR_DEPTH || !input.contains("var(") {
+    if depth >= MAX_VAR_DEPTH {
+        if let Some(pos) = input.find("var(")
+            && let Some(end) = find_matching_paren(&input[pos + 4..])
+            && let (_, Some(fb)) = split_var_args(&input[pos + 4..pos + 4 + end])
+        {
+            return fb.trim().to_owned();
+        }
+        return input.to_owned();
+    }
+    if !input.contains("var(") {
         return input.to_owned();
     }
     let mut out = String::with_capacity(input.len());

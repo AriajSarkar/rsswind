@@ -10,8 +10,8 @@ use crate::error::Result;
 use crate::ir::{ComputedStyle, NodeId, Rect, RgbaImage};
 use crate::layout::style_convert::{sanitize_zoom, to_taffy_style};
 use crate::layout::tree_edges::{
-    attach_children, break_ancestor_cycle_for_children, mark_ancestors_dirty, parent_zoom_of,
-    propagate_zoom,
+    attach_children, break_ancestor_cycle_for_children, dedup_children, mark_ancestors_dirty,
+    parent_zoom_of, propagate_zoom, sync_parent_child_order,
 };
 use crate::layout::tree_types::{TreeEntry, make_leaf_entry, map_taffy_error};
 
@@ -77,6 +77,7 @@ pub(crate) fn upsert_leaf_entry(
         if let Some(ts) = taffy_style {
             taffy.set_style(taffy_id, ts).map_err(|err| map_taffy_error(&err))?;
         }
+        sync_parent_child_order(taffy, entries, id)?;
         propagate_zoom(taffy, entries, id, parent_zoom);
     }
     if let Some(entry) = entries.get_mut(&id) {
@@ -96,7 +97,7 @@ fn insert_new_container(
     children: &[NodeId],
 ) -> Result<bool> {
     let zoom = sanitize_zoom(style.zoom);
-    let taffy_children = attach_children(taffy, entries, id, children)?;
+    let taffy_children = attach_children(taffy, entries, id, style.display, children)?;
     let taffy_id = taffy
         .new_with_children(to_taffy_style(&style, zoom), &taffy_children)
         .map_err(|err| map_taffy_error(&err))?;
@@ -130,12 +131,14 @@ pub(crate) fn upsert_container_entry(
     style: ComputedStyle,
     children: &[NodeId],
 ) -> Result<bool> {
+    let unique = dedup_children(children);
     if !entries.contains_key(&id) {
-        return insert_new_container(taffy, entries, order, id, style, children);
+        return insert_new_container(taffy, entries, order, id, style, &unique);
     }
     let parent_zoom = parent_zoom_of(entries, id);
+    let display_mode = style.display;
     let Some((style_changed, children_changed, old_children, taffy_id, new_zoom, had_leaf)) =
-        apply_container_fields(entries, id, style, children, parent_zoom)
+        apply_container_fields(entries, id, style, &unique, parent_zoom)
     else {
         return Ok(false);
     };
@@ -143,14 +146,28 @@ pub(crate) fn upsert_container_entry(
         return Ok(false);
     }
     if children_changed {
-        replace_container_children(taffy, entries, id, taffy_id, old_children, children)?;
+        replace_container_children(
+            taffy,
+            entries,
+            id,
+            taffy_id,
+            display_mode,
+            old_children,
+            &unique,
+        )?;
     }
     if style_changed && let Some(ts) = entries.get(&id).map(|e| to_taffy_style(&e.style, new_zoom))
     {
         taffy.set_style(taffy_id, ts).map_err(|err| map_taffy_error(&err))?;
+        if !children_changed {
+            let ordered =
+                crate::layout::tree_edges::resolve_taffy_children(entries, display_mode, &unique)?;
+            taffy.set_children(taffy_id, &ordered).map_err(|err| map_taffy_error(&err))?;
+        }
+        sync_parent_child_order(taffy, entries, id)?;
     }
     if style_changed || children_changed {
-        for &cid in children {
+        for &cid in &unique {
             propagate_zoom(taffy, entries, cid, new_zoom);
         }
     }
@@ -197,6 +214,7 @@ fn replace_container_children(
     entries: &mut HashMap<NodeId, TreeEntry>,
     id: NodeId,
     taffy_id: taffy::NodeId,
+    display_mode: crate::ir::DisplayMode,
     old_children: Vec<NodeId>,
     children: &[NodeId],
 ) -> Result<()> {
@@ -212,7 +230,7 @@ fn replace_container_children(
             old_child.parent = None;
         }
     }
-    let taffy_children = attach_children(taffy, entries, id, children)?;
+    let taffy_children = attach_children(taffy, entries, id, display_mode, children)?;
     taffy
         .set_children(taffy_id, &taffy_children)
         .map_err(|err| map_taffy_error(&err))

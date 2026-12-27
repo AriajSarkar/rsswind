@@ -2,7 +2,9 @@
 
 use std::fmt::Write as _;
 
-use super::tw_expand_layout::{expand_layout_decl, expand_spacing_or_size};
+use super::tw_expand_layout::expand_layout_decl;
+use super::tw_expand_space::{expand_child_combinator, expand_spacing_or_size};
+use super::tw_expand_variants::build_selector_for_base;
 use super::tw_expand_visual::{combine_gradient_tokens, expand_visual_decl};
 
 /// Result of expanding a single Tailwind utility token into a CSS rule.
@@ -37,12 +39,20 @@ pub(super) fn expand_individual_classes(tokens: &[&str]) -> String {
 }
 
 fn push_expanded_rule(out: &mut String, rule: ExpandedRule) {
+    let (is_starting, raw_decls) = rule
+        .declarations
+        .strip_prefix("@starting-style { ")
+        .and_then(|s| s.strip_suffix(" }"))
+        .map_or((false, rule.declarations.as_str()), |inner| (true, inner));
     let block = if rule.important {
-        add_important(&rule.declarations)
+        add_important(raw_decls)
     } else {
-        rule.declarations
+        raw_decls.to_owned()
     };
     let mut inner = format!("{} {{ {block} }}", rule.selector);
+    if is_starting {
+        inner = format!("@starting-style {{ {inner} }}");
+    }
     if let Some(cq) = rule.container {
         inner = format!("@container {cq} {{ {inner} }}");
     }
@@ -77,11 +87,19 @@ pub fn expand_utility_class(raw: &str) -> Option<ExpandedRule> {
     }
     let (variants, core_raw) = split_variants(trimmed);
     let (core, important) = strip_important(core_raw);
-    let declarations = expand_core_decl(core)?;
-    let (selector, media, container) = build_selector_and_media(trimmed, &variants);
+    let (suffix, declarations) = expand_core_with_suffix(core)?;
+    let is_starting = variants.contains(&"starting");
+    let non_starting: Vec<&str> = variants.iter().copied().filter(|v| *v != "starting").collect();
+    let (mut selector, media, container) = build_selector_and_media(trimmed, &non_starting)?;
+    selector.push_str(suffix);
+    let wrapped_decl = if is_starting {
+        format!("@starting-style {{ {declarations} }}")
+    } else {
+        declarations
+    };
     Some(ExpandedRule {
         selector,
-        declarations,
+        declarations: wrapped_decl,
         media,
         container,
         important,
@@ -130,7 +148,7 @@ pub fn expand_for_selector(target_sel: &str, classes: &str) -> String {
     for tok in tokens {
         let (variants, core_raw) = split_variants(tok);
         let (core, imp) = strip_important(core_raw);
-        let Some(d) = expand_core_decl(core) else {
+        let Some((suffix, d)) = expand_core_with_suffix(core) else {
             continue;
         };
         let body = if imp {
@@ -138,11 +156,20 @@ pub fn expand_for_selector(target_sel: &str, classes: &str) -> String {
         } else {
             d
         };
-        if variants.is_empty() {
+        if variants.is_empty() && suffix.is_empty() {
             base_decls.push(body);
         } else {
-            let (sel, media, container) = build_selector_for_base(target_sel, &variants);
-            let mut inner = format!("{sel} {{ {body} }}");
+            let is_starting = variants.contains(&"starting");
+            let non_starting: Vec<&str> =
+                variants.iter().copied().filter(|v| *v != "starting").collect();
+            let Some((sel, media, container)) = build_selector_for_base(target_sel, &non_starting)
+            else {
+                continue;
+            };
+            let mut inner = format!("{sel}{suffix} {{ {body} }}");
+            if is_starting {
+                inner = format!("@starting-style {{ {inner} }}");
+            }
             if let Some(cq) = container {
                 inner = format!("@container {cq} {{ {inner} }}");
             }
@@ -202,53 +229,15 @@ fn add_important(decls: &str) -> String {
 fn build_selector_and_media(
     raw: &str,
     variants: &[&str],
-) -> (String, Option<String>, Option<String>) {
+) -> Option<(String, Option<String>, Option<String>)> {
     build_selector_for_base(&escape_class_selector(raw), variants)
 }
 
-fn build_selector_for_base(
-    base_sel: &str,
-    variants: &[&str],
-) -> (String, Option<String>, Option<String>) {
-    let mut sel = base_sel.to_owned();
-    let mut prefix = String::new();
-    let mut media_parts = Vec::new();
-    let mut container_parts = Vec::new();
-    for &var in variants {
-        match var {
-            "hover" => sel.push_str(":hover"),
-            "focus" => sel.push_str(":focus"),
-            "focus-visible" => sel.push_str(":focus-visible"),
-            "active" => sel.push_str(":active"),
-            "disabled" => sel.push_str(":disabled"),
-            "checked" => sel.push_str(":checked"),
-            "first" => sel.push_str(":first-child"),
-            "last" => sel.push_str(":last-child"),
-            "dark" => media_parts.push("(prefers-color-scheme: dark)"),
-            "motion-reduce" => media_parts.push("(prefers-reduced-motion: reduce)"),
-            "sm" => media_parts.push("(min-width: 640px)"),
-            "md" => media_parts.push("(min-width: 768px)"),
-            "lg" => media_parts.push("(min-width: 1024px)"),
-            "xl" => media_parts.push("(min-width: 1280px)"),
-            "2xl" => media_parts.push("(min-width: 1536px)"),
-            "@sm" => container_parts.push("(min-width: 24rem)"),
-            "@md" => container_parts.push("(min-width: 28rem)"),
-            "@lg" => container_parts.push("(min-width: 32rem)"),
-            "@xl" => container_parts.push("(min-width: 36rem)"),
-            "@2xl" => container_parts.push("(min-width: 42rem)"),
-            "@3xl" => container_parts.push("(min-width: 48rem)"),
-            "@4xl" => container_parts.push("(min-width: 56rem)"),
-            "group-hover" => prefix.push_str(".group:hover "),
-            "group-focus" => prefix.push_str(".group:focus "),
-            "peer-checked" => prefix.push_str(".peer:checked ~ "),
-            "peer-focus" => prefix.push_str(".peer:focus ~ "),
-            _ => {}
-        }
+fn expand_core_with_suffix(core: &str) -> Option<(&'static str, String)> {
+    if let Some(pair) = expand_child_combinator(core) {
+        return Some(pair);
     }
-    let full = format!("{prefix}{sel}");
-    let media = (!media_parts.is_empty()).then(|| media_parts.join(" and "));
-    let container = (!container_parts.is_empty()).then(|| container_parts.join(" and "));
-    (full, media, container)
+    expand_core_decl(core).map(|d| ("", d))
 }
 
 fn expand_core_decl(core: &str) -> Option<String> {

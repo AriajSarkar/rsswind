@@ -2,61 +2,20 @@
 
 use parley::{FontContext, LayoutContext};
 
-use crate::ir::{BorderSide, Borders, CornerRadii, Outline, Rect, Transform2D};
+use crate::ir::Rect;
 use crate::layout::text::TextDirection;
 
-use super::border::{paint_borders, paint_outline};
-use super::color_math::paint_gradient_rect;
+use super::bg_image::paint_background_image;
+use super::border::paint_borders;
 use super::display_list::DrawCommand;
-use super::effects::apply_backdrop_blur;
-use super::image::paint_image_rect;
-use super::scrollbar::{
-    compute_vertical_scrollbar, fill_rounded_rect_linear, paint_vertical_scrollbar,
-};
-use super::shadow::paint_box_shadow;
-use super::text_paint::render_styled_text_physical;
-
-pub(super) fn scale_rect(rect: Rect, scale: f32) -> Rect {
-    Rect {
-        x: rect.x * scale,
-        y: rect.y * scale,
-        width: rect.width * scale,
-        height: rect.height * scale,
-    }
-}
-
-pub(super) fn scale_radii(radii: CornerRadii, scale: f32) -> CornerRadii {
-    CornerRadii {
-        top_left: radii.top_left * scale,
-        top_right: radii.top_right * scale,
-        bottom_right: radii.bottom_right * scale,
-        bottom_left: radii.bottom_left * scale,
-    }
-}
-
-pub(super) fn scale_transform(transform: Transform2D, scale: f32) -> Transform2D {
-    Transform2D {
-        translate_x: transform.translate_x * scale,
-        translate_y: transform.translate_y * scale,
-        ..transform
-    }
-}
-
-fn scale_side(side: BorderSide, scale: f32) -> BorderSide {
-    BorderSide {
-        width: side.width * scale,
-        ..side
-    }
-}
-
-fn scale_borders(borders: Borders, scale: f32) -> Borders {
-    Borders {
-        top: scale_side(borders.top, scale),
-        right: scale_side(borders.right, scale),
-        bottom: scale_side(borders.bottom, scale),
-        left: scale_side(borders.left, scale),
-    }
-}
+use super::filter::{apply_backdrop_filters, merge_filter_ops, scale_filter_ops};
+use super::gradient::paint_gradient_rect_blended;
+use super::image::paint_image_rect_pos;
+use super::scene_overlay::{draw_box_shadow, draw_outline, draw_ring, draw_scrollbar};
+use super::scene_scale::scale_borders;
+pub(super) use super::scene_scale::{scale_radii, scale_rect, scale_transform};
+use super::scrollbar::fill_rounded_rect_linear;
+use super::text_paint::{render_bg_clipped_text_physical, render_styled_text_physical};
 
 pub(super) fn draw_command(
     target: &mut [u8],
@@ -73,6 +32,7 @@ pub(super) fn draw_command(
             text,
             style,
             aa_mode,
+            text_indent,
             clip,
         } => render_styled_text_physical(
             target,
@@ -82,15 +42,51 @@ pub(super) fn draw_command(
             text,
             style,
             *aa_mode,
+            *text_indent,
             *clip,
             font_ctx,
             layout_ctx,
             scale,
             TextDirection::Auto,
         ),
+        DrawCommand::TextBgClip {
+            rect,
+            color,
+            gradients,
+            text_bounds,
+            text,
+            style,
+            text_indent,
+            clip,
+            ..
+        } => render_bg_clipped_text_physical(
+            target,
+            w,
+            h,
+            scale_rect(*rect, scale),
+            *color,
+            gradients,
+            *text_bounds,
+            text,
+            style,
+            *text_indent,
+            *clip,
+            font_ctx,
+            layout_ctx,
+            scale,
+            TextDirection::Auto,
+        ),
+        DrawCommand::Ring {
+            ..
+        } => draw_ring(target, w, h, cmd, scale),
         DrawCommand::OverlayScrollbar {
             ..
-        } => draw_scrollbar(target, w, h, cmd, scale),
+        }
+        | DrawCommand::OverlayScrollbarH {
+            ..
+        } => {
+            draw_scrollbar(target, w, h, cmd, scale);
+        }
         DrawCommand::BoxShadow {
             ..
         } => draw_box_shadow(target, w, h, cmd, scale),
@@ -104,6 +100,9 @@ pub(super) fn draw_command(
             ..
         }
         | DrawCommand::FillGradient {
+            ..
+        }
+        | DrawCommand::BackgroundImage {
             ..
         }
         | DrawCommand::Border {
@@ -127,14 +126,15 @@ fn draw_surface_cmd(target: &mut [u8], w: u32, h: u32, cmd: &DrawCommand, scale:
             rect,
             radii,
             blur_radius,
+            filters,
             clip,
-        } => apply_backdrop_blur(
+        } => apply_backdrop_filters(
             target,
             w,
             h,
             scale_rect(*rect, scale),
             scale_radii(*radii, scale),
-            blur_radius * scale,
+            scale_filter_ops(merge_filter_ops(*blur_radius, *filters), scale),
             sc(*clip),
         ),
         DrawCommand::FillRect {
@@ -156,8 +156,9 @@ fn draw_surface_cmd(target: &mut [u8], w: u32, h: u32, cmd: &DrawCommand, scale:
             radii,
             gradient,
             arc,
+            blend_mode,
             clip,
-        } => paint_gradient_rect(
+        } => paint_gradient_rect_blended(
             target,
             w,
             h,
@@ -165,8 +166,12 @@ fn draw_surface_cmd(target: &mut [u8], w: u32, h: u32, cmd: &DrawCommand, scale:
             scale_radii(*radii, scale),
             gradient,
             *arc,
+            *blend_mode,
             sc(*clip),
         ),
+        DrawCommand::BackgroundImage {
+            ..
+        } => draw_bg_image(target, w, h, cmd, scale),
         DrawCommand::Border {
             rect,
             radii,
@@ -186,8 +191,9 @@ fn draw_surface_cmd(target: &mut [u8], w: u32, h: u32, cmd: &DrawCommand, scale:
             radii,
             image,
             object_fit,
+            object_position,
             clip,
-        } => paint_image_rect(
+        } => paint_image_rect_pos(
             target,
             w,
             h,
@@ -195,91 +201,48 @@ fn draw_surface_cmd(target: &mut [u8], w: u32, h: u32, cmd: &DrawCommand, scale:
             scale_radii(*radii, scale),
             image,
             *object_fit,
+            *object_position,
             sc(*clip),
         ),
         _ => {}
     }
 }
 
-fn draw_box_shadow(target: &mut [u8], w: u32, h: u32, cmd: &DrawCommand, scale: f32) {
-    let DrawCommand::BoxShadow {
+fn draw_bg_image(target: &mut [u8], w: u32, h: u32, cmd: &DrawCommand, scale: f32) {
+    let DrawCommand::BackgroundImage {
         rect,
         radii,
-        shadow,
+        origin_rect,
+        image,
+        size,
+        position,
+        repeat,
+        attachment,
+        blend_mode,
         clip,
     } = cmd
     else {
         return;
     };
-    let mut scaled = *shadow;
-    scaled.offset_x *= scale;
-    scaled.offset_y *= scale;
-    scaled.blur *= scale;
-    scaled.spread *= scale;
-    paint_box_shadow(
+    let scaled_size = match *size {
+        crate::ir::BgSize::Px(sw, sh) => {
+            crate::ir::BgSize::Px(sw.map(|v| v * scale), sh.map(|v| v * scale))
+        }
+        other => other,
+    };
+    paint_background_image(
         target,
         w,
         h,
         scale_rect(*rect, scale),
         scale_radii(*radii, scale),
-        scaled,
+        scale_rect(*origin_rect, scale),
+        image,
+        scaled_size,
+        *position,
+        *repeat,
+        *attachment,
+        *blend_mode,
         clip.map(|c| scale_rect(c, scale)),
     );
-}
-
-fn draw_outline(target: &mut [u8], w: u32, h: u32, cmd: &DrawCommand, scale: f32) {
-    let DrawCommand::Outline {
-        rect,
-        radii,
-        outline,
-        clip,
-    } = cmd
-    else {
-        return;
-    };
-    let scaled = Outline {
-        width: outline.width * scale,
-        offset: outline.offset * scale,
-        ..*outline
-    };
-    paint_outline(
-        target,
-        w,
-        h,
-        scale_rect(*rect, scale),
-        scale_radii(*radii, scale),
-        scaled,
-        clip.map(|c| scale_rect(c, scale)),
-    );
-}
-
-fn draw_scrollbar(target: &mut [u8], w: u32, h: u32, cmd: &DrawCommand, scale: f32) {
-    let DrawCommand::OverlayScrollbar {
-        viewport,
-        content_height,
-        scroll_y,
-        style,
-        hovered,
-        clip,
-    } = cmd
-    else {
-        return;
-    };
-    if let Some(geom) =
-        compute_vertical_scrollbar(*viewport, *content_height, *scroll_y, *style, *hovered)
-    {
-        let mut sg = geom;
-        sg.track = scale_rect(geom.track, scale);
-        sg.thumb = scale_rect(geom.thumb, scale);
-        sg.radius = geom.radius * scale;
-        paint_vertical_scrollbar(
-            target,
-            w,
-            h,
-            sg,
-            *style,
-            *hovered,
-            clip.map(|c| scale_rect(c, scale)),
-        );
-    }
 }

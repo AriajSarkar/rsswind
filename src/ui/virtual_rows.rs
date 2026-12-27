@@ -73,11 +73,7 @@ impl VirtualRows {
             return 0..0;
         }
         let max_scroll = (self.total_height() - self.viewport_height.max(0.0)).max(0.0);
-        let offset = if self.scroll_offset.is_finite() {
-            self.scroll_offset.clamp(0.0, max_scroll)
-        } else {
-            0.0
-        };
+        let offset = clamp_scroll_y(self.scroll_offset, max_scroll);
         let first_visible = (offset / self.row_height).floor() as usize;
         let visible_rows = (self.viewport_height.max(0.0) / self.row_height).ceil() as usize;
         let start = first_visible.saturating_sub(self.overscan);
@@ -112,6 +108,84 @@ impl VirtualRows {
             total_height,
         }
     }
+
+    /// Computes a clamped vertical scroll offset that brings `index` into view per `align`.
+    #[must_use]
+    pub fn scroll_offset_for_index(
+        self,
+        index: usize,
+        current_scroll: f32,
+        viewport_height: f32,
+        align: ScrollAlign,
+    ) -> f32 {
+        if self.total_count == 0 || !self.row_height.is_finite() || self.row_height <= 0.0 {
+            return 0.0;
+        }
+        let vh = if viewport_height.is_finite() && viewport_height > 0.0 {
+            viewport_height
+        } else {
+            self.viewport_height.max(0.0)
+        };
+        let max_scroll = (self.total_height() - vh).max(0.0);
+        let cur = clamp_scroll_y(current_scroll, max_scroll);
+        let idx = index.min(self.total_count - 1);
+        let top = self.row_offset_y(idx);
+        compute_aligned_scroll(top, self.row_height, cur, vh, max_scroll, align)
+    }
+}
+
+pub use super::virtual_heights::VirtualHeights;
+
+pub(super) fn clamp_scroll_y(offset: f32, max_scroll: f32) -> f32 {
+    if offset.is_finite() {
+        offset.clamp(0.0, max_scroll)
+    } else {
+        0.0
+    }
+}
+
+pub(super) fn finite_pos(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() && v > 0.0 {
+        v
+    } else {
+        fallback
+    }
+}
+
+pub(super) fn compute_aligned_scroll(
+    top: f32,
+    height: f32,
+    cur: f32,
+    vh: f32,
+    max_scroll: f32,
+    align: ScrollAlign,
+) -> f32 {
+    let bot = top + height;
+    let target = match align {
+        ScrollAlign::Start => top,
+        ScrollAlign::Center => top - (vh - height) * 0.5,
+        ScrollAlign::End => bot - vh,
+        ScrollAlign::Nearest => {
+            if top < cur {
+                top
+            } else if bot > cur + vh {
+                bot - vh
+            } else {
+                cur
+            }
+        }
+    };
+    target.clamp(0.0, max_scroll)
+}
+
+/// Alignment strategy for scrolling a virtualized row index into view.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScrollAlign {
+    Start,
+    Center,
+    End,
+    #[default]
+    Nearest,
 }
 
 /// Materializes only the visible row slice (plus overscan) for a virtualized table or list.

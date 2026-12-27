@@ -17,50 +17,8 @@
 #[macro_export]
 macro_rules! ui {
     // --- Containers with children block ---
-    (div($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?) { $($child:tt)* }) => {{
-        let mut _n = $crate::tw::div($classes);
-        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
-        $crate::__ui_children!(_n; $($child)*);
-        _n
-    }};
-    (header($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?) { $($child:tt)* }) => {{
-        let mut _n = $crate::tw::header($classes);
-        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
-        $crate::__ui_children!(_n; $($child)*);
-        _n
-    }};
-    (aside($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?) { $($child:tt)* }) => {{
-        let mut _n = $crate::tw::aside($classes);
-        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
-        $crate::__ui_children!(_n; $($child)*);
-        _n
-    }};
-    (nav($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?) { $($child:tt)* }) => {{
-        let mut _n = $crate::tw::nav($classes);
-        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
-        $crate::__ui_children!(_n; $($child)*);
-        _n
-    }};
-    (main($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?) { $($child:tt)* }) => {{
-        let mut _n = $crate::tw::main($classes);
-        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
-        $crate::__ui_children!(_n; $($child)*);
-        _n
-    }};
-    (footer($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?) { $($child:tt)* }) => {{
-        let mut _n = $crate::tw::footer($classes);
-        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
-        $crate::__ui_children!(_n; $($child)*);
-        _n
-    }};
-    (scroll_view($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?) { $($child:tt)* }) => {{
-        let mut _n = $crate::tw::scroll_view($classes);
-        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
-        $crate::__ui_children!(_n; $($child)*);
-        _n
-    }};
-    (button_box($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?) { $($child:tt)* }) => {{
-        let mut _n = $crate::tw::button_box($classes);
+    ($tag:ident ($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?) { $($child:tt)* }) => {{
+        let mut _n = $crate::__ui_container!($tag, $classes);
         $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
         $crate::__ui_children!(_n; $($child)*);
         _n
@@ -86,6 +44,21 @@ macro_rules! ui {
         $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
         _n
     }};
+    (h2($text:expr, $classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
+        let mut _n = $crate::ui::text($text).tag("h2").class($classes);
+        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
+        _n
+    }};
+    (h3($text:expr, $classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
+        let mut _n = $crate::ui::text($text).tag("h3").class($classes);
+        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
+        _n
+    }};
+    (code($text:expr, $classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
+        let mut _n = $crate::ui::text($text).tag("code").class($classes);
+        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
+        _n
+    }};
     (button($label:expr, $classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
         let mut _n = $crate::tw::button($label, $classes);
         $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
@@ -93,6 +66,11 @@ macro_rules! ui {
     }};
     (input($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
         let mut _n = $crate::tw::input($classes);
+        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
+        _n
+    }};
+    (textarea($classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
+        let mut _n = $crate::ui::textarea().class($classes);
         $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
         _n
     }};
@@ -106,7 +84,77 @@ macro_rules! ui {
         $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
         _n
     }};
+    (svg($markup:expr, $classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
+        let mut _n = $crate::ui::svg($markup).class($classes);
+        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
+        _n
+    }};
+    (checkbox($checked:expr, $classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
+        let mut _n = $crate::ui::checkbox($checked).class($classes);
+        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
+        _n
+    }};
+    (radio($checked:expr, $classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
+        let mut _n = $crate::ui::radio($checked).class($classes);
+        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
+        _n
+    }};
+    (progress($value:expr, $max:expr, $classes:expr $(, $($key:ident = $val:expr),* $(,)?)?)) => {{
+        let mut _n = $crate::ui::progress($value, $max).class($classes);
+        $($(_n = $crate::__ui_attr!(_n, $key = $val);)*)?
+        _n
+    }};
     ($expr:expr) => { $expr };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __ui_container {
+    (div, $c:expr) => {
+        $crate::tw::div($c)
+    };
+    (header, $c:expr) => {
+        $crate::tw::header($c)
+    };
+    (aside, $c:expr) => {
+        $crate::tw::aside($c)
+    };
+    (nav, $c:expr) => {
+        $crate::tw::nav($c)
+    };
+    (main, $c:expr) => {
+        $crate::tw::main($c)
+    };
+    (footer, $c:expr) => {
+        $crate::tw::footer($c)
+    };
+    (scroll_view, $c:expr) => {
+        $crate::tw::scroll_view($c)
+    };
+    (button_box, $c:expr) => {
+        $crate::tw::button_box($c)
+    };
+    (table, $c:expr) => {
+        $crate::tw::table($c)
+    };
+    (thead, $c:expr) => {
+        $crate::tw::thead($c)
+    };
+    (tbody, $c:expr) => {
+        $crate::tw::tbody($c)
+    };
+    (tr, $c:expr) => {
+        $crate::tw::tr($c)
+    };
+    (th, $c:expr) => {
+        $crate::tw::th($c)
+    };
+    (td, $c:expr) => {
+        $crate::tw::td($c)
+    };
+    ($other:ident, $c:expr) => {
+        $crate::ui::element(stringify!($other)).class($c)
+    };
 }
 
 #[doc(hidden)]
@@ -145,11 +193,44 @@ macro_rules! __ui_attr {
     ($n:ident, checked = $v:expr) => {
         $n.checked($v)
     };
+    ($n:ident, expanded = $v:expr) => {
+        $n.expanded($v)
+    };
     ($n:ident, window_action = $v:expr) => {
         $n.window_action($v)
     };
     ($n:ident, virtual_rows = $v:expr) => {
         $n.virtual_rows($v)
+    };
+    ($n:ident, virtual_heights = $v:expr) => {
+        $n.virtual_heights($v)
+    };
+    ($n:ident, multiline = $v:expr) => {
+        $n.multiline($v)
+    };
+    ($n:ident, indeterminate = $v:expr) => {
+        $n.indeterminate($v)
+    };
+    ($n:ident, open = $v:expr) => {
+        $n.open($v)
+    };
+    ($n:ident, required = $v:expr) => {
+        $n.required($v)
+    };
+    ($n:ident, invalid = $v:expr) => {
+        $n.invalid($v)
+    };
+    ($n:ident, read_only = $v:expr) => {
+        $n.read_only($v)
+    };
+    ($n:ident, auto_focus = $v:expr) => {
+        $n.auto_focus($v)
+    };
+    ($n:ident, modal = $v:expr) => {
+        $n.modal($v)
+    };
+    ($n:ident, on_close = $v:expr) => {
+        $n.on_close($v)
     };
     ($n:ident, on_click = $v:expr) => {
         $n.on_click($v)
@@ -172,6 +253,16 @@ macro_rules! __ui_attr {
     ($n:ident, on_key = $v:expr) => {
         $n.on_key($v)
     };
+    ($n:ident, on_focus = $v:expr) => {
+        $n.on_focus($v)
+    };
+    ($n:ident, on_blur = $v:expr) => {
+        $n.on_blur($v)
+    };
+    ($n:ident, attr = $pair:expr) => {{
+        let (_k, _v) = $pair;
+        $n.attr(_k, _v)
+    }};
     ($n:ident, theme = $v:expr) => {
         $n.attr("data-theme", $v)
     };
