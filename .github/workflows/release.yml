@@ -100,14 +100,15 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ steps.release_meta.outputs.version }}"
-          if cargo info "rsswind-media@${VERSION}" >/dev/null 2>&1; then
+          STATUS=$(curl -sS -o /dev/null -w "%{http_code}" -A "rsswind-release-ci" "https://crates.io/api/v1/crates/rsswind-media/${VERSION}")
+          if [ "$STATUS" = "200" ]; then
             echo "rsswind-media ${VERSION} is already published on crates.io — skipping"
           else
             cargo publish -p rsswind-media --all-features
-            echo "Waiting for rsswind-media ${VERSION} to appear on crates.io index..."
-            for attempt in $(seq 1 18); do
-              if cargo info "rsswind-media@${VERSION}" >/dev/null 2>&1; then
-                echo "rsswind-media ${VERSION} visible on attempt ${attempt}"
+            echo "Waiting for rsswind-media ${VERSION} in crates.io sparse index..."
+            for attempt in $(seq 1 24); do
+              if curl -fsS -A "rsswind-release-ci" "https://index.crates.io/rs/sw/rsswind-media" | grep -q "\"vers\":\"${VERSION}\""; then
+                echo "rsswind-media ${VERSION} indexed on attempt ${attempt}"
                 break
               fi
               sleep 10
@@ -121,24 +122,12 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ steps.release_meta.outputs.version }}"
-          if cargo info "rsswind@${VERSION}" >/dev/null 2>&1; then
+          STATUS=$(curl -sS -o /dev/null -w "%{http_code}" -A "rsswind-release-ci" "https://crates.io/api/v1/crates/rsswind/${VERSION}")
+          if [ "$STATUS" = "200" ]; then
             echo "rsswind ${VERSION} is already published on crates.io — skipping"
           else
             cargo publish -p rsswind --all-features
           fi
-
-      - name: Create GitHub Release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: |
-            Cargo.toml
-            README.md
-            CHANGELOG.md
-            LICENSE-MIT
-            LICENSE-APACHE
-            NOTICE
 
       - name: Persist README version on main
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
