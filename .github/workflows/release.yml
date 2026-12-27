@@ -14,6 +14,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
       - name: Install Linux Vulkan, Wayland, and XKB dependencies
         run: |
           sudo apt-get update
@@ -34,12 +36,12 @@ jobs:
       - name: Run all tests and checks
         run: |
           set -euo pipefail
-          cargo test --all-features --all-targets --verbose
-          cargo clippy --all-features --all-targets -- -D warnings
-          cargo fmt -- --check
-
-      - name: Build documentation
-        run: cargo doc --all-features --no-deps
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
+          cargo test --workspace --all-features
+          cargo doc --workspace --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings
 
       - name: Security audit
         run: |
@@ -47,11 +49,82 @@ jobs:
           cargo install cargo-audit --locked
           cargo audit
 
-      - name: Publish to crates.io
+      - name: Resolve release version
+        id: release_meta
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          ROOT_VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['package']['version'])")
+          MEDIA_VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('crates/rsswind-media/Cargo.toml', 'rb'))['package']['version'])")
+          TAG_VERSION="${GITHUB_REF#refs/tags/v}"
+
+          echo "rsswind version: $ROOT_VERSION"
+          echo "rsswind-media version: $MEDIA_VERSION"
+          echo "Git tag version: $TAG_VERSION"
+
+          if [ "$ROOT_VERSION" != "$MEDIA_VERSION" ]; then
+            echo "ERROR: Cargo.toml ($ROOT_VERSION) and crates/rsswind-media/Cargo.toml ($MEDIA_VERSION) must match"
+            exit 1
+          fi
+          if [ "$ROOT_VERSION" != "$TAG_VERSION" ]; then
+            echo "ERROR: Tag v$TAG_VERSION does not match Cargo.toml version $ROOT_VERSION"
+            exit 1
+          fi
+
+          echo "version=$ROOT_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare README for publish
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.release_meta.outputs.version }}"
+          python3 - "$VERSION" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          ver = sys.argv[1]
+          path = Path("README.md")
+          text = path.read_text(encoding="utf-8")
+          text = re.sub(r'(rsswind\s*=\s*")[^"]+(")', rf'\g<1>{ver}\g<2>', text)
+          text = re.sub(r'(rsswind\s*=\s*\{\s*version\s*=\s*")[^"]+(")', rf'\g<1>{ver}\g<2>', text)
+          text = re.sub(r'(rsswind-media\s*=\s*")[^"]+(")', rf'\g<1>{ver}\g<2>', text)
+          path.write_text(text, encoding="utf-8")
+          PY
+          git diff -- README.md || true
+
+      - name: Publish rsswind-media to crates.io
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
-        run: cargo publish --all-features
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.release_meta.outputs.version }}"
+          if cargo info "rsswind-media@${VERSION}" >/dev/null 2>&1; then
+            echo "rsswind-media ${VERSION} is already published on crates.io — skipping"
+          else
+            cargo publish -p rsswind-media --all-features
+            echo "Waiting for rsswind-media ${VERSION} to appear on crates.io index..."
+            for attempt in $(seq 1 18); do
+              if cargo info "rsswind-media@${VERSION}" >/dev/null 2>&1; then
+                echo "rsswind-media ${VERSION} visible on attempt ${attempt}"
+                break
+              fi
+              sleep 10
+            done
+          fi
+
+      - name: Publish rsswind to crates.io
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.release_meta.outputs.version }}"
+          if cargo info "rsswind@${VERSION}" >/dev/null 2>&1; then
+            echo "rsswind ${VERSION} is already published on crates.io — skipping"
+          else
+            cargo publish -p rsswind --all-features
+          fi
 
       - name: Create GitHub Release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
@@ -61,6 +134,40 @@ jobs:
           files: |
             Cargo.toml
             README.md
+            CHANGELOG.md
             LICENSE-MIT
             LICENSE-APACHE
             NOTICE
+
+      - name: Persist README version on main
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.release_meta.outputs.version }}"
+
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
+
+          git checkout -- README.md
+          git checkout main
+          git pull origin main --rebase
+
+          python3 - "$VERSION" <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          ver = sys.argv[1]
+          path = Path("README.md")
+          text = path.read_text(encoding="utf-8")
+          text = re.sub(r'(rsswind\s*=\s*")[^"]+(")', rf'\g<1>{ver}\g<2>', text)
+          text = re.sub(r'(rsswind\s*=\s*\{\s*version\s*=\s*")[^"]+(")', rf'\g<1>{ver}\g<2>', text)
+          text = re.sub(r'(rsswind-media\s*=\s*")[^"]+(")', rf'\g<1>{ver}\g<2>', text)
+          path.write_text(text, encoding="utf-8")
+          PY
+
+          if git diff --quiet README.md; then
+            echo "README already up to date on main"
+          else
+            git commit -m "docs: update readme version to $VERSION [skip ci]" -- README.md
+            git push origin main
+          fi
