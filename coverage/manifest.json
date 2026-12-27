@@ -1,0 +1,1050 @@
+{
+  "schema_version": 1,
+  "title": "Coverage",
+  "main_label": "Canonical parts verified and milestone tasks completed",
+  "subtitle_prefix": "Canonical Tailwind CSS v4.x, modern CSS & UI runtime by area",
+  "areas": [
+    {
+      "id": "layout-display",
+      "name": "Layout & Display",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "layout.box-sizing-block",
+          "name": "box-border / box-content & block layout",
+          "status": "verified",
+          "tests": [
+            "layout::tests::flex_grid_block_and_box_sizing_geometry",
+            "layout_conformance::flex_grid_block_and_box_sizing_conform"
+          ]
+        },
+        {
+          "id": "layout.aspect-ratio",
+          "name": "aspect-square / video / auto / w/h / [...]",
+          "status": "verified",
+          "tests": [
+            "layout_conformance::calc_aspect_ratio_and_logical_edges",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities"
+          ]
+        },
+        {
+          "id": "layout.display-core",
+          "name": "display: block, flex, inline-flex, grid, inline-grid & hidden",
+          "status": "verified",
+          "tests": [
+            "layout::tests::flex_grid_block_and_box_sizing_geometry",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities"
+          ]
+        },
+        {
+          "id": "layout.display-inline-contents",
+          "name": "display: inline, inline-block, contents & flow-root",
+          "status": "partial",
+          "tests": [
+            "layout::tests_phase8::display_contents_flattens_children_into_parent_flex_and_stacking",
+            "layout::tests_phase8::flow_root_inline_block_and_flex_basis_intrinsic_resolve"
+          ],
+          "note": "contents flattens into parent flex/stacking, flow-root uses taffy::Display::FlowRoot, and inline-block shrink-to-fits; DisplayMode::Inline maps to shrink-to-fit Display::Block (no cross-sibling inline line-box flow in taffy 0.17.0)."
+        },
+        {
+          "id": "layout.position-inset-stacking",
+          "name": "static, relative, absolute, fixed stretch, sticky, inset & z-index",
+          "status": "verified",
+          "tests": [
+            "layout::tests_features::sticky_fixed_and_scrollbar_gutter_stable",
+            "layout::tests_features::stacking_context_paint_order",
+            "layout::tests_fixes::relative_parent_does_not_trap_child_z_index_stacking_context",
+            "layout::tests_phase2_text::sticky_fixed_stretch_and_single_axis_overflow_clip",
+            "layout_conformance::sticky_positioning_and_stacking_context_order"
+          ]
+        },
+        {
+          "id": "layout.isolation-visibility",
+          "name": "isolate / isolation-auto & visibility (visible/hidden/collapse)",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase2::typography_filters_gradients_visibility_origin_and_blend",
+            "paint::tests_phase2_fx::dashed_dotted_borders_reverse_multi_shadow_and_visibility"
+          ]
+        },
+        {
+          "id": "layout.overflow-axes",
+          "name": "overflow / overflow-x / overflow-y (auto, hidden, scroll, clip, visible)",
+          "status": "verified",
+          "tests": [
+            "layout::tests_phase2_text::sticky_fixed_stretch_and_single_axis_overflow_clip",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities"
+          ]
+        },
+        {
+          "id": "layout.object-fit-pos",
+          "name": "object-fit (all 5) & object-position (cardinals)",
+          "status": "verified",
+          "tests": [
+            "paint::tests_layers::image_blit_supports_object_fit_and_rounded_clip",
+            "paint::tests_phase2_fx::filters_blend_modes_transform_origin_shadow_and_object_position",
+            "gpu::tests_parity_layers::gpu_masks_blend_mode_origin_skew_and_object_position"
+          ]
+        },
+        {
+          "id": "layout.logical-zoom-sr-only",
+          "name": "Logical edges, zoom scaling & sr-only (1x1 flow-free, a11y visible)",
+          "status": "verified",
+          "tests": [
+            "layout::tests::logical_edges_and_zoom_scaling",
+            "layout::tests_phase7::sr_only_takes_zero_flow_space_and_keeps_1x1_bounds",
+            "paint::tests_phase7::sr_only_emits_no_commands_and_background_clip_padding_box"
+          ]
+        },
+        {
+          "id": "layout.incremental-cycle-safe",
+          "name": "Incremental dirty relayout & cycle-safe tree reconciliation",
+          "status": "verified",
+          "tests": [
+            "layout::tests::incremental_relayout_single_dirty_row_in_1000_rows",
+            "layout::tests_round3::layout_tree_upsert_and_retain_reuse_clean_subtrees",
+            "layout::tests_round3::nested_and_absolute_descendants_extend_scroll_content_size",
+            "layout::tests_round3::reparenting_old_child_id_as_ancestor_never_cycles_or_hangs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "flex-grid",
+      "name": "Flex & Grid",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "fg.flex-wrap-grow-shrink",
+          "name": "flex direction/reverse, wrap/wrap-reverse, grow/shrink & shorthand reset",
+          "status": "verified",
+          "tests": [
+            "layout::tests_phase2::flex_order_basis_and_align_self",
+            "css::tests_phase7::grid_span_end_calc_axis_and_flex_shorthand_reset"
+          ]
+        },
+        {
+          "id": "fg.flex-basis",
+          "name": "flex-basis lengths, percentages & intrinsic fit/min/max keywords",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase2::margin_auto_flex_grid_tracks_spans_and_alignment",
+            "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve",
+            "layout::tests_phase2::flex_order_basis_and_align_self",
+            "layout::tests_phase8::flow_root_inline_block_and_flex_basis_intrinsic_resolve"
+          ]
+        },
+        {
+          "id": "fg.order-sorting",
+          "name": "CSS order sorting across flex, nested containers & subgrid",
+          "status": "verified",
+          "tests": [
+            "layout::tests_phase2::flex_order_basis_and_align_self",
+            "layout::tests_phase7::stacking_order_sorts_nested_flex_children_by_order",
+            "layout::tests_phase7::subgrid_respects_css_order_and_out_of_flow_siblings"
+          ]
+        },
+        {
+          "id": "fg.grid-tracks-flow-auto",
+          "name": "grid-cols/rows, minmax, repeat, grid-auto-flow & auto-cols/rows",
+          "status": "verified",
+          "tests": [
+            "layout::tests_phase2::grid_tracks_and_spans",
+            "layout::tests_phase5::intrinsic_size_and_grid_auto_flow_resolve_via_taffy",
+            "layout::tests_phase7::grid_negative_end_line_and_auto_rows_resolve"
+          ]
+        },
+        {
+          "id": "fg.grid-spans-negative-end",
+          "name": "col/row start, span, end & negative end lines (1 / -1, span-full)",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase7::grid_span_end_calc_axis_and_flex_shorthand_reset",
+            "layout::tests_phase7::grid_negative_end_line_and_auto_rows_resolve"
+          ]
+        },
+        {
+          "id": "fg.subgrid",
+          "name": "CSS subgrid columns, rows, nested inheritance & order awareness",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase6::last_baseline_and_subgrid_utilities_and_css",
+            "layout::tests_phase6::subgrid_columns_rows_and_nested_align_to_parent_tracks",
+            "layout::tests_phase7::subgrid_respects_css_order_and_out_of_flow_siblings"
+          ]
+        },
+        {
+          "id": "fg.alignment-last-baseline",
+          "name": "justify/items/content/self/place-* & last-baseline alignment",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase6::last_baseline_and_subgrid_utilities_and_css",
+            "layout::tests_phase6::last_baseline_aligns_multiline_and_single_line_flex_items"
+          ]
+        },
+        {
+          "id": "fg.gap",
+          "name": "gap / gap-x / gap-y",
+          "status": "verified",
+          "tests": [
+            "layout::tests::flex_grid_block_and_box_sizing_geometry",
+            "css::tw_expand_tests::expands_layout_spacing_logical_and_v4_3_utilities"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "spacing-sizing",
+      "name": "Spacing & Sizing",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "sp.padding-margin-auto",
+          "name": "p*/m* logical+block, margin: auto & negative spacing/insets",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase2::margin_auto_flex_grid_tracks_spans_and_alignment",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities",
+            "layout::tests_phase2::margin_auto_centers_block_and_pushes_flex_item"
+          ]
+        },
+        {
+          "id": "sp.space-divide-reverse",
+          "name": "space-x/y, divide-x/y & reverse utilities",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase2::phase2b_tw_utilities_and_child_combinator_rules",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities"
+          ]
+        },
+        {
+          "id": "sp.size-named-scale",
+          "name": "w/h/size/min/max, xs..7xl, prose, fractions & svh/dvh/lvh",
+          "status": "verified",
+          "tests": [
+            "css::tests_parity::tailwind_v4_vars_fractions_taskmgr_utilities_and_index_css",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities"
+          ]
+        },
+        {
+          "id": "sp.intrinsic-sizing",
+          "name": "min-content / max-content / fit-content width, height, min-* & max-*",
+          "status": "verified",
+          "tests": [
+            "layout::tests_phase5::intrinsic_size_and_grid_auto_flow_resolve_via_taffy",
+            "layout::tests_phase6::intrinsic_min_max_limits_apply_and_restore_cleanly"
+          ]
+        },
+        {
+          "id": "sp.units-calc-clamp",
+          "name": "Viewport/font units (vmin/vmax/ch/ex), axis-aware calc(), min(), max(), clamp()",
+          "status": "verified",
+          "tests": [
+            "css::tests::units_calc_and_clamp",
+            "css::tests_phase2::supports_selectors4_units_calc_pct_and_extended_palettes",
+            "css::tests_phase7::grid_span_end_calc_axis_and_flex_shorthand_reset",
+            "layout_conformance::calc_aspect_ratio_and_logical_edges"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "typography-text",
+      "name": "Typography & Text",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "typo.fonts-metrics-tnum",
+          "name": "font family/weight/size, leading/tracking, tab-size, font-variant-numeric & RTL",
+          "status": "verified",
+          "tests": [
+            "layout::tests_features::rich_text_half_leading_tabs_tnum_rtl_and_dpi",
+            "typography_visual::half_leading_tab_size_and_tnum_metrics",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities"
+          ]
+        },
+        {
+          "id": "typo.gamma-stem-dpi",
+          "name": "Linear-light gamma blending, stem darkening & fractional HiDPI",
+          "status": "verified",
+          "tests": [
+            "layout::tests_fixes::sanitize_dpi_scale_and_hidpi_text_consistency",
+            "typography_visual::fractional_dpi_scales_render_non_blank_and_deterministically",
+            "typography_visual::gamma_50_percent_linear_blend_hits_physical_midpoint",
+            "typography_visual::stem_darkening_active_at_12px_and_zero_at_72px"
+          ]
+        },
+        {
+          "id": "typo.decoration-styles",
+          "name": "text-decoration solid/dashed/dotted/double/wavy, from-font & skip-ink",
+          "status": "partial",
+          "tests": [
+            "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve",
+            "paint::tests_phase2::text_decoration_and_hidpi_text_run_paint",
+            "paint::tests_phase7::double_and_wavy_border_and_text_decorations_paint",
+            "paint::tests_phase8::display_list_text_bg_clip_ring_and_skip_ink_decoration",
+            "gpu::tests_phase7::gpu_double_border_wavy_decoration_and_scrollbar_active_corner_reserve"
+          ],
+          "note": "All 5 styles and from-font thickness work on CPU & GPU; CPU skip-ink samples the glyph alpha plane (1px neighborhood), while GPU emit_text_decorations does not yet cut out skip-ink gaps."
+        },
+        {
+          "id": "typo.wrap-balance-justify-trim",
+          "name": "text-align: justify, text-wrap balance (binary search)/pretty, text-box-trim & bidi cursor",
+          "status": "verified",
+          "tests": [
+            "layout::tests_phase5::text_justify_balance_pretty_box_trim_and_bidi_cursor",
+            "layout::tests_phase7::balance_binary_search_and_pixel_to_byte_offset",
+            "ui::tests_phase5::visual_bidi_cursor_move_steps_by_grapheme_and_word"
+          ]
+        },
+        {
+          "id": "typo.transform-clamp-ellipsis",
+          "name": "text-transform, word-break, whitespace, truncate, line-clamp & nowrap",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase2::typography_filters_gradients_visibility_origin_and_blend",
+            "layout::tests_phase2_text::text_transform_line_clamp_multiline_selection_and_image_intrinsic",
+            "layout::tests_fixes::multi_word_nowrap_and_toolbar_buttons_never_undermeasure_or_overlap",
+            "paint::tests_text::text_align_ellipsis_and_vertical_centering"
+          ]
+        },
+        {
+          "id": "typo.lcd-subpixel",
+          "name": "True 3x horizontal RGB subpixel masks (CPU & cached/bidi/rotated GPU WGSL)",
+          "status": "verified",
+          "tests": [
+            "paint::tests_phase5::fir_3x_subpixel_mask_preserves_distinct_rgb_edges",
+            "gpu::tests_phase5::gpu_lcd_subpixel_text_produces_rgb_fringe_channels",
+            "gpu::tests_phase7::gpu_lcd_subpixel_and_asymmetric_shadows_inside_clip_layer",
+            "gpu::tests_phase8::gpu_lcd_rotated_cache_and_perspective_3d_transform"
+          ]
+        },
+        {
+          "id": "typo.text-indent-plumbing",
+          "name": "text-indent layout, CPU paint & GPU paint plumbing",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities",
+            "layout::tests_phase8::text_indent_shifts_first_line_and_font_stretch_hyphens_list_markers",
+            "gpu::tests_phase8::gpu_ring_bg_image_repeat_text_bg_clip_and_indent"
+          ]
+        },
+        {
+          "id": "typo.list-hyphens-stretch",
+          "name": "list-style-*, hyphens-* & font-stretch-* utilities",
+          "status": "partial",
+          "tests": [
+            "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve",
+            "layout::tests_phase8::text_indent_shifts_first_line_and_font_stretch_hyphens_list_markers",
+            "ui::tests_phase8::pseudo_before_after_marker_and_starting_style_mount_transition"
+          ],
+          "note": "list-style markers (disc/circle/square/decimal) and font-stretch (parley FontWidth) work; apply_hyphens strips soft hyphens (U+00AD) and enables BreakWord on auto (no dictionary syllabification crate bundled)."
+        }
+      ]
+    },
+    {
+      "id": "backgrounds-borders",
+      "name": "Backgrounds & Borders",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "bg.color-clip-box",
+          "name": "Background colors & background-clip (border/padding/content-box & text)",
+          "status": "verified",
+          "tests": [
+            "paint::tests_phase7::sr_only_emits_no_commands_and_background_clip_padding_box",
+            "paint::tests_phase8::ring_inset_and_background_image_tile_and_text_bg_clip",
+            "paint::tests_phase8::display_list_text_bg_clip_ring_and_skip_ink_decoration",
+            "gpu::tests_phase8::gpu_ring_bg_image_repeat_text_bg_clip_and_indent"
+          ]
+        },
+        {
+          "id": "bg.image-size-pos-repeat",
+          "name": "background-image url, bg-size, bg-position, bg-repeat, bg-origin & attachment",
+          "status": "partial",
+          "tests": [
+            "css::tests_phase8::phase8_mask_gradients_and_explicit_bg_size_parse",
+            "paint::tests_phase8::ring_inset_and_background_image_tile_and_text_bg_clip",
+            "gpu::tests_phase8::gpu_ring_bg_image_repeat_text_bg_clip_and_indent",
+            "media::raster_decode_bytes_and_base64_data_uri",
+            "ui::tests_phase8_media::background_image_data_uri_decodes_into_draw_command"
+          ],
+          "note": "Local paths and data: URIs decode via optional media-raster; CPU & GPU render size/position/repeat/origin/attachment. Remote http(s):// fetching is intentionally skipped (offline/DoS safety) and GPU bg_blend_mode on BackgroundImage is deferred."
+        },
+        {
+          "id": "bg.rounded-corners",
+          "name": "rounded-*, per-corner longhands & 3-value border-radius",
+          "status": "verified",
+          "tests": [
+            "paint::tests::mixed_borders_clamp_radii_and_outline_is_layout_free",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities"
+          ]
+        },
+        {
+          "id": "bg.borders-styles",
+          "name": "Mixed borders (solid/dashed/dotted/double/wavy) & elliptical miter bevels",
+          "status": "partial",
+          "tests": [
+            "paint::tests_phase2_fx::dashed_dotted_borders_reverse_multi_shadow_and_visibility",
+            "paint::tests_phase7::double_and_wavy_border_and_text_decorations_paint",
+            "paint::tests_phase8::elliptical_inner_border_and_diagonal_miter_bevels",
+            "gpu::tests_parity_effects::gpu_dashed_dotted_non_uniform_borders_and_outline",
+            "gpu::tests_phase7::gpu_double_border_wavy_decoration_and_scrollbar_active_corner_reserve"
+          ],
+          "note": "CPU implements CSS Backgrounds 3 §5.3 elliptical inner border SDF + AA diagonal miter bevels; GPU non-uniform rounded borders remain clipped trapezoids."
+        },
+        {
+          "id": "bg.outline-square-offset",
+          "name": "outline width/color/style/offset (incl. square corners when radius = 0)",
+          "status": "verified",
+          "tests": [
+            "paint::tests::mixed_borders_clamp_radii_and_outline_is_layout_free",
+            "paint::tests_phase7::outline_keeps_square_corners_when_radii_zero",
+            "gpu::tests_phase7::gpu_outline_keeps_square_corners_and_backdrop_bounds_use_all_four_corners"
+          ]
+        },
+        {
+          "id": "bg.ring-offset-inset",
+          "name": "Dedicated DrawCommand::Ring, ring-inset & ring-offset-<color> (CPU & GPU)",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase2::phase2b_tw_utilities_and_child_combinator_rules",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities",
+            "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve",
+            "paint::tests_phase8::ring_inset_and_background_image_tile_and_text_bg_clip",
+            "paint::tests_phase8::display_list_text_bg_clip_ring_and_skip_ink_decoration",
+            "gpu::tests_phase8::gpu_ring_bg_image_repeat_text_bg_clip_and_indent"
+          ]
+        },
+        {
+          "id": "bg.stroke-fill-icons",
+          "name": "Inline SVG node, fill-*, stroke-* & currentColor via opt-in media-svg",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase5::modern_css_and_tw_v4_3_props_animation_intrinsic_text_and_mask_mode",
+            "css::tests_phase7::ring_offset_color_negative_spacing_and_canonical_utilities",
+            "media::svg_current_color_overrides_root_and_child",
+            "media::svg_fill_stroke_and_stroke_width_overrides",
+            "ui::tests_phase8_media::inline_svg_node_renders_with_fill_stroke_and_current_color_via_cache"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "effects-filters",
+      "name": "Effects & Filters",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "fx.box-drop-text-shadows",
+          "name": "Outer/inset box-shadow (reverse order), drop-shadow & linear-light GPU text-shadow",
+          "status": "verified",
+          "tests": [
+            "paint::tests::erf_outer_and_inset_shadows_are_symmetric_and_fall_off",
+            "effects_visual::erf_outer_and_inset_shadows_deposit_expected_alpha",
+            "gpu::tests_parity_layers::gpu_multi_drop_shadow_replays_independently_without_chaining",
+            "gpu::tests_parity_text::gpu_asymmetric_box_shadow_inset_scrollbar_and_text_decorations",
+            "gpu::tests_phase7::gpu_lcd_subpixel_and_asymmetric_shadows_inside_clip_layer"
+          ]
+        },
+        {
+          "id": "fx.inset-shadow-ring",
+          "name": "Tailwind v4 inset-shadow-* & inset-ring-* utilities",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve",
+            "paint::tests_phase8::ring_inset_and_background_image_tile_and_text_bg_clip"
+          ]
+        },
+        {
+          "id": "fx.filter-color-matrix",
+          "name": "CSS filter & backdrop-filter pipelines (blur + linear-light WGSL color matrix)",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase7::backdrop_blur_accepts_full_filter_pipeline",
+            "paint::tests_phase2_fx::filters_blend_modes_transform_origin_shadow_and_object_position",
+            "gpu::tests_phase2b::gpu_layer_color_filters_match_cpu_reference",
+            "gpu::tests_phase2b::gpu_backdrop_color_filter_and_horizontal_scrollbar"
+          ]
+        },
+        {
+          "id": "fx.backdrop-opacity",
+          "name": "backdrop-opacity-* utility & opacity() filter function (CPU & GPU)",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase8::phase8_backdrop_opacity_resolves_filter_ops_opacity",
+            "paint::tests_phase2_fx::backdrop_filter_opacity_scales_alpha_preserving_rgb",
+            "gpu::tests_phase8_opacity::gpu_backdrop_opacity_matches_cpu_alpha_scaling",
+            "gpu::tests_phase8_opacity::gpu_backdrop_opacity_respects_rounded_corners"
+          ]
+        },
+        {
+          "id": "fx.backdrop-pooled-linear-blur",
+          "name": "Linear-light GPU Gaussian blur, pooled nested BackdropBlur & 4-corner bbox",
+          "status": "verified",
+          "tests": [
+            "gpu::tests_phase5::gpu_rt_pool_caps_depth_and_reuses_slots",
+            "gpu::tests_phase5::gpu_nested_transformed_backdrop_blur_and_color_filter_layer",
+            "gpu::tests_phase6::gpu_linear_light_backdrop_blur_matches_cpu_without_srgb_darkening",
+            "gpu::tests_phase6::gpu_outer_blur_and_drop_shadow_wrap_nested_backdrop_and_filter_layer",
+            "gpu::tests_phase6::gpu_outer_blur_and_drop_shadow_without_color_matrix_preserves_layer",
+            "gpu::tests_phase7::gpu_outline_keeps_square_corners_and_backdrop_bounds_use_all_four_corners"
+          ]
+        },
+        {
+          "id": "fx.blend-modes",
+          "name": "12 separable + 4 W3C L2 non-separable + plus-darker/lighter blend modes",
+          "status": "partial",
+          "tests": [
+            "paint::tests_phase2_fx::filters_blend_modes_transform_origin_shadow_and_object_position",
+            "paint::tests_phase8::non_separable_and_plus_blend_modes_match_w3c_l2",
+            "gpu::tests_parity_layers::gpu_masks_blend_mode_origin_skew_and_object_position",
+            "gpu::tests_phase8::gpu_non_separable_blend_modes_and_plus_lighter"
+          ],
+          "note": "All 12 separable, hue/saturation/color/luminosity, and plus-darker/plus-lighter work on CPU & GPU WGSL; FillRect does not carry bg_blend_mode and GPU defers bg_blend_mode on FillGradient/BackgroundImage."
+        },
+        {
+          "id": "fx.mask-modes",
+          "name": "mask-mode: alpha & Rec. 709 luminance (CPU & GPU WGSL)",
+          "status": "verified",
+          "tests": [
+            "paint::tests_phase5::mask_mode_luminance_attenuates_by_rec709_brightness",
+            "gpu::tests_phase5::gpu_luminance_mask_matches_cpu_rec709",
+            "gpu::tests_effects::gpu_layer_drop_shadow_and_mask_spec_produce_expected_pixels"
+          ]
+        },
+        {
+          "id": "fx.mask-geometry-props",
+          "name": "mask-size, mask-position, mask-repeat, mask-clip, mask-origin, composite & builders",
+          "status": "partial",
+          "tests": [
+            "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve",
+            "css::tests_phase8::phase8_mask_gradients_and_explicit_bg_size_parse",
+            "paint::tests_phase8::mask_geometry_composite_and_3d_projection"
+          ],
+          "note": "CSS/TW gradient mask builders and CPU mask-{size,position,repeat,origin,clip,composite} work; GPU pooled_layer.rs still defers mask-{size,position,repeat,composite}."
+        }
+      ]
+    },
+    {
+      "id": "colors-gradients",
+      "name": "Colors & Gradients",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "colors.spaces-full",
+          "name": "sRGB, oklch, oklab, hwb, lab, lch, display-p3 & 148 CSS Color 4 named colors",
+          "status": "verified",
+          "tests": [
+            "css::tests::parses_tailwind_v4_theme_and_modern_colors",
+            "css::tests_phase2::css_color4_all_named_colors_and_grey_aliases",
+            "css::tests_phase7::color4_hwb_lab_lch_and_extra_color_mix"
+          ]
+        },
+        {
+          "id": "colors.color-mix-full",
+          "name": "color-mix() (oklch/oklab/srgb/hsl/hwb/lab/lch) & hue interpolation arcs",
+          "status": "verified",
+          "tests": [
+            "css::tests::color_parsing_mix_and_hue_arcs",
+            "css::tests_phase7::color4_hwb_lab_lch_and_extra_color_mix",
+            "paint::tests::oklch_midpoint_keeps_higher_chroma_than_srgb",
+            "effects_visual::oklch_gradient_midpoint_retains_higher_chroma_than_srgb"
+          ]
+        },
+        {
+          "id": "colors.light-dark",
+          "name": "light-dark() & color-scheme resolution",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase5::light_dark_and_relative_color_syntax"
+          ]
+        },
+        {
+          "id": "colors.relative-syntax",
+          "name": "Relative color syntax (oklch/oklab/rgb/hsl from ... with calc())",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase5::light_dark_and_relative_color_syntax",
+            "css::tests_phase6::relative_color_syntax_hsl_and_oklab_with_calc_and_alpha"
+          ]
+        },
+        {
+          "id": "colors.gradients-css",
+          "name": "Linear, radial circle/ellipse, conic, repeating & unsorted stops",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase2::typography_filters_gradients_visibility_origin_and_blend",
+            "paint::tests_phase2::radial_circle_repeating_and_unsorted_gradients",
+            "gpu::tests_parity_effects::gpu_gradients_match_css_directions_circle_repeat_and_hue_arc"
+          ]
+        },
+        {
+          "id": "colors.tw-palettes",
+          "name": "Tailwind v4.0-v4.2 palettes & opacity modifiers",
+          "status": "verified",
+          "tests": [
+            "css::tests::tailwind_v4_2_neutral_palettes_and_var_cycle_guard",
+            "css::tw_expand_tests::expands_opacity_modifier_palette_and_variants",
+            "tw_v4_3_parity::theme_and_tw_v4_2_palettes_resolve"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "motion-transforms",
+      "name": "Motion & Transforms",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "motion.easing-keyframes",
+          "name": "cubic-bezier(), steps() (incl. jump-none/both), @keyframes & @property",
+          "status": "verified",
+          "tests": [
+            "anim::tests::cubic_bezier_endpoints_and_monotonicity",
+            "anim::tests::steps_start_and_end_positions",
+            "anim::tests_timeline::steps_jump_none_and_jump_both",
+            "anim::tests_timeline::keyframes_avoid_double_easing_and_support_sparse_stops",
+            "anim::tests_timeline::animation_directions_iterations_fill_modes_and_pause",
+            "anim::tests_timeline::transition_retarget_negative_delay_property_mismatch_and_oklch_achromatic"
+          ]
+        },
+        {
+          "id": "motion.starting-style-reduced",
+          "name": "@starting-style transitions & prefers-reduced-motion (default easing)",
+          "status": "verified",
+          "tests": [
+            "anim::tests::starting_style_entry_transition_and_idle_redraw",
+            "anim::tests::prefers_reduced_motion_snaps_to_end_state",
+            "anim::tests_phase7::reduced_motion_uses_default_easing_for_final_snapshot"
+          ]
+        },
+        {
+          "id": "motion.builtin-presets-transform",
+          "name": "Built-in animate-{spin,ping,pulse,bounce} & transform @keyframes",
+          "status": "verified",
+          "tests": [
+            "anim::tests_phase7::builtin_tailwind_animation_presets_sample_expected_values",
+            "ui::tests_phase7_extra::caret_selection_colors_resize_handle_and_transform_keyframes",
+            "ui::tests_phase7_extra::builtin_animate_spin_and_has_descendant_selector_work_live"
+          ]
+        },
+        {
+          "id": "motion.transforms-2d",
+          "name": "2D translate/scale/rotate/skew & transform-origin (origin-[...])",
+          "status": "verified",
+          "tests": [
+            "paint::tests_layers::transform_moves_scales_and_rotates_painted_pixels",
+            "paint::tests_phase2_fx::filters_blend_modes_transform_origin_shadow_and_object_position",
+            "gpu::tests_parity_layers::gpu_masks_blend_mode_origin_skew_and_object_position"
+          ]
+        },
+        {
+          "id": "motion.transforms-3d",
+          "name": "CSS 3D transforms & perspective (projective CPU / affine GPU)",
+          "status": "partial",
+          "tests": [
+            "css::tests_phase8::phase8_starting_variant_scopes_to_starting_style_and_generated_content",
+            "paint::tests_phase8::mask_geometry_composite_and_3d_projection",
+            "gpu::tests_phase8::gpu_lcd_rotated_cache_and_perspective_3d_transform"
+          ],
+          "note": "CPU applies full projective inverse homography (perspective/rotateX/rotateY/translateZ/scaleZ/matrix3d); GPU vello_gpu uses affine projection only (no non-affine trapezoid warp)."
+        },
+        {
+          "id": "motion.will-change",
+          "name": "will-change-* layer promotion hint",
+          "status": "partial",
+          "tests": [
+            "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve"
+          ],
+          "note": "Parsed into ComputedStyle::will_change, without changing vello_gpu tiling or layer promotion yet."
+        }
+      ]
+    },
+    {
+      "id": "selectors-variants",
+      "name": "Selectors & Variants",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "sel.cascade-layers-vars",
+          "name": "@theme, @layer, @property, !important, inline, CoW Arc & var() cycles",
+          "status": "verified",
+          "tests": [
+            "css::tests::cascade_layers_important_property_keyframes_and_starting_style",
+            "css::tests_cow::cow_resolution_shares_arc_until_custom_property_changes",
+            "css::tests_cow::resolve_vars_cow_borrows_without_var_and_matches_indexed_selectors",
+            "css::tests_round3::inline_styles_respect_stylesheet_and_inline_important_precedence",
+            "tw_v4_3_parity::cascade_layers_and_important_precedence"
+          ]
+        },
+        {
+          "id": "sel.media-container-supports",
+          "name": "@media, scoped @container, @supports & nonfatal unknown at-rule skip",
+          "status": "verified",
+          "tests": [
+            "css::tests_round3::container_properties_and_scoped_queries_match_nearest_container",
+            "css::tests_phase2::supports_selectors4_units_calc_pct_and_extended_palettes",
+            "css::tests_phase7::parser_skips_nonfatal_at_rules_and_keeps_subsequent_rules",
+            "tw_v4_3_parity::container_size_hover_focus_group_peer_and_media_hover"
+          ]
+        },
+        {
+          "id": "sel.structural-form-has",
+          "name": "Exact O(1) structural/form pseudos, :focus-within & descendant :has()",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase5::exact_element_state_structural_and_form_pseudos",
+            "css::tests_phase7::has_matches_descendants_not_self_and_pseudo_states",
+            "ui::tests_phase7_extra::builtin_animate_spin_and_has_descendant_selector_work_live",
+            "ui::tests_phase7_extra::empty_copy_cut_readonly_autofocus_focus_within_and_disabled_set_root"
+          ]
+        },
+        {
+          "id": "sel.strict-variants",
+          "name": "Strict variant rejection (no unconditional leak), peer-hover, group-* & motion-safe",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase7::unknown_variants_are_rejected_not_emitted_unconditionally",
+            "css::tw_expand_tests::expands_opacity_modifier_palette_and_variants",
+            "css::tests_round3::hover_none_and_interactive_rule_index_work"
+          ]
+        },
+        {
+          "id": "sel.starting-variant-scope",
+          "name": "starting: variant scoped to @starting-style & mount transitions",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase8::phase8_starting_variant_scopes_to_starting_style_and_generated_content",
+            "ui::tests_phase8::pseudo_before_after_marker_and_starting_style_mount_transition"
+          ]
+        },
+        {
+          "id": "sel.webkit-scrollbar-selection",
+          "name": "::-webkit-scrollbar* & ::selection pseudo-element extraction",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase7::webkit_scrollbar_and_selection_extract_without_leaking_to_element"
+          ]
+        },
+        {
+          "id": "sel.generated-content-pseudos",
+          "name": "::before, ::after & ::marker synthetic pseudo-element generation",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase8::phase8_starting_variant_scopes_to_starting_style_and_generated_content",
+            "ui::tests_phase8::pseudo_before_after_marker_and_starting_style_mount_transition"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scrollbars-interactivity",
+      "name": "Scrollbars & Interactivity",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "scr.unified-geom-corner",
+          "name": "Unified H/V scrollbar geometry, corner dead-zone & active/hover colors",
+          "status": "verified",
+          "tests": [
+            "layout::tests_phase7::scrollbar_geometry_matches_paint_and_trims_corner_overlap",
+            "paint::tests_phase7::scrollbar_hit_test_drag_corner_dead_zone_and_colors",
+            "paint::tests_phase7::display_list_propagates_per_axis_scrollbar_state_to_nested_block",
+            "gpu::tests_phase7::gpu_double_border_wavy_decoration_and_scrollbar_active_corner_reserve"
+          ]
+        },
+        {
+          "id": "scr.interactive-hover-drag-jump",
+          "name": "Scrollbar hover expand, track-click page jump & thumb-drag pointer capture",
+          "status": "verified",
+          "tests": [
+            "ui::tests_phase7::scrollbar_hover_track_jump_thumb_drag_and_corner_reserve"
+          ]
+        },
+        {
+          "id": "scr.overscroll-smooth-snap",
+          "name": "overscroll-behavior chaining, scroll-smooth & scroll-snap alignment",
+          "status": "verified",
+          "tests": [
+            "anim::tests_phase7::smooth_scroll_steps_smoothly_and_snaps_on_reduced_motion",
+            "ui::tests_phase7::overscroll_chaining_respects_auto_vs_contain_and_none",
+            "ui::tests_phase7::smooth_scroll_and_scroll_snap_animate_and_snap_to_child"
+          ]
+        },
+        {
+          "id": "scr.accent-appearance-forced",
+          "name": "Native checkbox/radio/progress accent-color, appearance-* & forced-color-adjust",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve",
+            "ui::tests_phase8::checkbox_radio_and_progress_paint_accent_color_and_respect_appearance_none",
+            "shell::tests_phase8::accesskit_exports_radio_checkbox_and_progress_numeric_values"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ui-runtime-input",
+      "name": "UI Runtime & Input",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "ui.hit-test-focus-cleanup",
+          "name": "Paint-order hit testing, Tab/focus-within, autoFocus & disabled/leave cleanup",
+          "status": "verified",
+          "tests": [
+            "ui::tests_round3::hit_test_uses_flattened_paint_order_not_local_z_index",
+            "ui::tests_round3::disabled_ancestor_blocks_pointer_right_click_activate_and_key_activate",
+            "ui::tests_phase2::focus_blur_and_on_change_fire_and_disabled_ancestor_blocks_input_edits",
+            "ui::tests_phase7_extra::empty_copy_cut_readonly_autofocus_focus_within_and_disabled_set_root"
+          ]
+        },
+        {
+          "id": "ui.reconcile-virtual-heights",
+          "name": "Collision-free reconciliation, VirtualRows & variable-height VirtualHeights",
+          "status": "verified",
+          "tests": [
+            "ui::tests_reconcile::keyed_row_child_id_is_never_reused_for_new_ancestor_on_rebuild",
+            "ui::tests_reconcile::expand_collapse_hover_with_shifted_node_ids_leaks_no_image_style_or_anim",
+            "ui::tests_phase5::virtual_heights_integrates_with_runtime_layout_and_scroll_to_index"
+          ]
+        },
+        {
+          "id": "ui.mouse-selection-user-select",
+          "name": "Click caret, drag select, double-click word, triple-click line & user-select",
+          "status": "verified",
+          "tests": [
+            "layout::tests_phase7::balance_binary_search_and_pixel_to_byte_offset",
+            "ui::tests_phase7_extra::mouse_caret_drag_dblclick_word_triple_line_and_user_select",
+            "ui::tests_phase7_extra::empty_copy_cut_readonly_autofocus_focus_within_and_disabled_set_root"
+          ]
+        },
+        {
+          "id": "ui.input-textarea-resize",
+          "name": "input/textarea editing, IME, input_scroll_x, vertical wheel, undo & resize handle",
+          "status": "partial",
+          "tests": [
+            "ui::tests_phase5::textarea_multiline_enter_arrows_preferred_col_field_sizing_and_coalesced_undo",
+            "ui::tests_phase7_extra::caret_selection_colors_resize_handle_and_transform_keyframes",
+            "ui::tests_phase7_extra::empty_copy_cut_readonly_autofocus_focus_within_and_disabled_set_root",
+            "ui::tests_phase8::input_horizontal_scroll_and_textarea_vertical_wheel_scroll"
+          ],
+          "note": "input_scroll_x and textarea vertical wheel scrolling work; textarea wheel scroll estimates content height via value.lines().count() * line_height (no wrapped-line height query)."
+        },
+        {
+          "id": "ui.open-popover-dismiss",
+          "name": "Built-in open: popover/dialog Escape, outside-click & modal Tab focus trap",
+          "status": "verified",
+          "tests": [
+            "ui::tests_phase8::open_popover_escape_outside_click_and_modal_tab_focus_trap"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gpu-rendering",
+      "name": "GPU Rendering & Parity",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "gpu.cpu-parity-core",
+          "name": "vello_gpu vs vello_cpu core, borders, gradients, shadows, text & linear blur",
+          "status": "verified",
+          "tests": [
+            "gpu::tests::gpu_render_display_list_supports_rect_border_text_image_and_transform",
+            "gpu::tests_parity::gpu_multi_frame_contain_no_pad_smear_and_eviction_stays_clean",
+            "gpu::tests_parity_effects::gpu_dashed_dotted_non_uniform_borders_and_outline",
+            "gpu::tests_parity_effects::gpu_gradients_match_css_directions_circle_repeat_and_hue_arc",
+            "gpu::tests_parity_layers::gpu_multi_drop_shadow_replays_independently_without_chaining",
+            "gpu::tests_phase6::gpu_linear_light_backdrop_blur_matches_cpu_without_srgb_darkening",
+            "gpu_parity::vello_cpu_matches_vello_gpu_when_adapter_available"
+          ]
+        },
+        {
+          "id": "gpu.power-caches-lock",
+          "name": "Adapter ranking, PCI runtime_status gating, bounded caches & serialized GPU tests",
+          "status": "verified",
+          "tests": [
+            "gpu::tests::adapter_preference_ordering_by_os",
+            "gpu::tests::pipeline_cache_rejects_corrupt_header_and_fingerprint_mismatch",
+            "gpu::tests_effects::gpu_caches_stay_bounded_across_1000_dynamic_telemetry_frames",
+            "gpu::tests_effects::recommended_icd_hint_selects_igpu_glob_only_on_hybrid_nvidia_systems",
+            "gpu::tests_power::pci_sysfs_runtime_status_detects_active_and_suspended_without_waking",
+            "gpu::tests_power::gpu_text_cache_reuses_entries_and_bounds_size"
+          ]
+        },
+        {
+          "id": "gpu.presenter-scrollbar-fallback",
+          "name": "ShellPresenter uncached fallback DisplayList scrollbar state",
+          "status": "verified",
+          "tests": [
+            "paint::tests_phase7::display_list_propagates_per_axis_scrollbar_state_to_nested_block",
+            "ui::tests_phase7::scrollbar_hover_track_jump_thumb_drag_and_corner_reserve"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shell-a11y",
+      "name": "Shell, A11y & Inspector",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "shell.window-hidpi-ime",
+          "name": "Window state, fractional HiDPI, IME Preedit/Disabled redraw & focus loss",
+          "status": "verified",
+          "tests": [
+            "shell::tests::scroll_delta_conversion_matches_winit_sign_convention",
+            "shell::tests::window_state_handles_fractional_dpi_ime_and_idle_dirty_gating",
+            "shell::tests_phase2::ime_preedit_requests_redraw_and_focus_lost_clears_transient_state",
+            "shell::tests_phase7::ime_disabled_returns_redraw_when_clearing_active_preedit"
+          ]
+        },
+        {
+          "id": "shell.accesskit",
+          "name": "AccessKit roles, visibility, TextSelection, Toggled::Mixed, SetValue & scroll",
+          "status": "verified",
+          "tests": [
+            "shell::tests::a11y_tree_builds_roles_names_bounds_focus_and_click_dispatch",
+            "shell::tests_phase2::a11y_handles_visibility_hidden_expanded_set_value_and_horizontal_scroll",
+            "shell::tests_phase2::a11y_replace_selected_text_blocked_by_disabled_ancestor",
+            "shell::tests_phase7::accesskit_exports_text_selection_mixed_indeterminate_and_flags"
+          ]
+        },
+        {
+          "id": "shell.inspector",
+          "name": "Inspector box model, specificity, !important reverse layers & live ElementState",
+          "status": "verified",
+          "tests": [
+            "dx::tests::inspector_computes_box_model_stacking_overlays_and_diagnostics",
+            "dx::tests::css_reloader_from_file_tracks_imports_and_inspector_uses_cascade_rules",
+            "dx::tests_phase7::inspector_respects_specificity_important_layers_and_live_pseudo_state"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "direct-css-dx",
+      "name": "Direct .css & DX",
+      "kind": "feature",
+      "items": [
+        {
+          "id": "dx.from-file-import",
+          "name": "Stylesheet::from_file & cycle-guarded recursive @import",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase2::stylesheet_from_file_resolves_nested_imports_and_rejects_cycles"
+          ]
+        },
+        {
+          "id": "dx.hot-reload",
+          "name": "Debounced hot-reload, @import dep watching & error preservation",
+          "status": "verified",
+          "tests": [
+            "dx::tests::hot_reload_debounces_updates_tokens_and_preserves_focus_and_scroll",
+            "dx::tests::hot_reload_detects_media_container_layer_only_changes",
+            "dx::tests::hot_reload_keeps_previous_stylesheet_on_parse_error",
+            "dx::tests::css_reloader_from_file_tracks_imports_and_inspector_uses_cascade_rules"
+          ]
+        },
+        {
+          "id": "dx.dsl-macro",
+          "name": "ui! DSL macro, semantic elements, textarea, focus attrs & fluent builders",
+          "status": "verified",
+          "tests": [
+            "ui::tests::fluent_builder_constructs_tree_and_assigns_ids",
+            "ui::tests_round3::ui_macro_builds_nested_trees_and_dynamic_children",
+            "ui::tests_phase2::ui_macro_supports_semantic_tables_sections_headings_and_focus_attrs",
+            "ui::tests_phase5::textarea_multiline_enter_arrows_preferred_col_field_sizing_and_coalesced_undo"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "milestones",
+      "name": "Milestone Tasks",
+      "kind": "milestone",
+      "items": [
+        {
+          "id": "milestone.end-to-end-visual",
+          "name": "Deterministic end-to-end render & compare testkit suite",
+          "status": "verified",
+          "tests": [
+            "compare::category_thresholds_enforce_distinct_bounds",
+            "compare::modified_pixels_fail_flat_geometry_threshold",
+            "compare::png_round_trip_preserves_rgba_bytes",
+            "compare::rejects_invalid_dimensions_and_buffer_length",
+            "compare::self_diff_reports_perfect_match",
+            "smoke_visual::end_to_end_pipeline_is_deterministic_non_blank_and_matches_self",
+            "smoke_visual::modified_frame_fails_flat_geometry_threshold"
+          ]
+        },
+        {
+          "id": "milestone.updater-contract",
+          "name": "Updater latest.json schema contract tests",
+          "status": "verified",
+          "tests": [
+            "updater_contract::latest_json_contract_matches_exact_schema",
+            "updater_contract::latest_json_contract_rejects_extra_or_missing_keys"
+          ]
+        },
+        {
+          "id": "milestone.media-subcrate",
+          "name": "Optional zero-cycle rsswind-media subcrate (SVG & raster)",
+          "status": "verified",
+          "evidence": "Implemented optional zero-cycle crates/rsswind-media v0.1.0 (resvg 0.45.1 + image 0.25.10, zero unsafe, MIT OR Apache-2.0) behind media-svg, media-raster, and media features."
+        },
+        {
+          "id": "milestone.feature-matrix",
+          "name": "Independent cpu-only, gpu-only, media & all-features QA pass",
+          "status": "verified",
+          "evidence": "Independent QA verified fmt, clippy -D warnings, doc -D warnings, all-features 261/261, cpu-only 184/184, gpu-only 218/218 (zero SIGSEGV), rsswind-media 7/7 (+ 4/4 svg, 2/2 raster, packaged 9 files / 13.6 KiB compressed), and rsswind --list excluding temp/.github/coverage/scripts."
+        },
+        {
+          "id": "milestone.coverage-card",
+          "name": "Canonical test-verified coverage manifest & SVG card",
+          "status": "verified",
+          "evidence": "scripts/coverage_report.py validated canonical 14-area manifest against /tmp/rsswind_qa8_opacity_pretty.log with --check exit 0 and .github/assets/coverage.svg XML/visual check."
+        }
+      ]
+    }
+  ],
+  "left_out": [
+    {
+      "id": "left-out.js-dom",
+      "name": "JS DOM / Browser APIs",
+      "note": "Intentionally excluded; native Rust UI engine without JavaScript runtime, DOM, fetch, storage, cookies, or History API."
+    },
+    {
+      "id": "left-out.legacy-floats",
+      "name": "Legacy Floats & Clear",
+      "note": "Intentionally excluded; modern Flex/Grid layout replaces float and clear."
+    },
+    {
+      "id": "left-out.legacy-css-tables",
+      "name": "Legacy CSS Tables",
+      "note": "Intentionally excluded; border-collapse and table-layout are replaced by Flex/Grid layout."
+    },
+    {
+      "id": "left-out.multicolumn",
+      "name": "Multi-column & break-*",
+      "note": "Intentionally excluded; newspaper multi-column flow and fragmentation breaks are out of scope."
+    },
+    {
+      "id": "left-out.writing-modes",
+      "name": "Writing Modes & Vertical Text",
+      "note": "Intentionally excluded; vertical script layout and writing-mode flows are out of scope."
+    },
+    {
+      "id": "left-out.print-paged-media",
+      "name": "Print & Paged Media (@page)",
+      "note": "Intentionally excluded; interactive screen UI engine without print pagination."
+    },
+    {
+      "id": "left-out.houdini-counter-style",
+      "name": "@counter-style & CSS Houdini",
+      "note": "Intentionally excluded; @counter-style, @font-palette-values, and paint() worklets are out of scope."
+    }
+  ]
+}
