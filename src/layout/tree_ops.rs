@@ -31,7 +31,7 @@ impl LayoutTree {
         text: Option<String>,
         image: Option<Arc<RgbaImage>>,
     ) -> Result<bool> {
-        upsert_leaf_entry(
+        let changed = upsert_leaf_entry(
             &mut self.taffy,
             &mut self.entries,
             &mut self.order,
@@ -39,7 +39,12 @@ impl LayoutTree {
             style,
             text,
             image,
-        )
+        )?;
+        if changed {
+            self.structure_dirty = true;
+            self.feature_counts_dirty = true;
+        }
+        Ok(changed)
     }
 
     /// Inserts or incrementally updates a container node, dirtying `taffy` only when style or
@@ -54,18 +59,24 @@ impl LayoutTree {
         style: ComputedStyle,
         children: &[NodeId],
     ) -> Result<bool> {
-        upsert_container_entry(
+        let changed = upsert_container_entry(
             &mut self.taffy,
             &mut self.entries,
             &mut self.order,
             id,
             style,
             children,
-        )
+        )?;
+        if changed {
+            self.structure_dirty = true;
+            self.feature_counts_dirty = true;
+        }
+        Ok(changed)
     }
 
     /// Removes all nodes not present in `keep`, preserving cached `taffy` layouts for survivors.
     pub fn retain_nodes(&mut self, keep: &HashSet<NodeId>) {
+        let prev_len = self.entries.len();
         retain_live_nodes(
             &mut self.taffy,
             &mut self.entries,
@@ -74,6 +85,11 @@ impl LayoutTree {
             &mut self.scroll_offsets,
             keep,
         );
+        if self.entries.len() != prev_len {
+            self.structure_dirty = true;
+            self.last_intrinsic_vals.retain(|id, _| keep.contains(id));
+            self.feature_counts_dirty = true;
+        }
     }
 
     /// Updates a node's style and dirties only its ancestor chain.
@@ -83,20 +99,37 @@ impl LayoutTree {
     /// Returns [`crate::RsswindError::Layout`] if `id` is unknown or `taffy` fails.
     pub fn set_style(&mut self, id: NodeId, style: ComputedStyle) -> Result<()> {
         let parent_zoom = parent_zoom_of(&self.entries, id);
-        let (taffy_id, new_zoom) = {
+        let (taffy_id, new_zoom, old_zoom, old_order, old_display, new_order, new_display) = {
             let entry = self.entry_mut(id)?;
+            let oz = entry.effective_zoom;
+            let oo = entry.style.order;
+            let od = entry.style.display;
             entry.style = style;
             entry.effective_zoom = parent_zoom * sanitize_zoom(entry.style.zoom);
             entry.dirty = true;
-            (entry.taffy_id, entry.effective_zoom)
+            (
+                entry.taffy_id,
+                entry.effective_zoom,
+                oz,
+                oo,
+                od,
+                entry.style.order,
+                entry.style.display,
+            )
         };
         let taffy_style = to_taffy_style(&self.entry(id)?.style, new_zoom);
         self.taffy
             .set_style(taffy_id, taffy_style)
             .map_err(|err| map_taffy_error(&err))?;
-        crate::layout::tree_edges::sync_parent_child_order(&mut self.taffy, &self.entries, id)?;
-        propagate_zoom(&mut self.taffy, &mut self.entries, id, parent_zoom);
+        if old_order != new_order || old_display != new_display {
+            crate::layout::tree_edges::sync_parent_child_order(&mut self.taffy, &self.entries, id)?;
+        }
+        if (old_zoom - new_zoom).abs() > f32::EPSILON {
+            propagate_zoom(&mut self.taffy, &mut self.entries, id, parent_zoom);
+        }
         mark_ancestors_dirty(&mut self.entries, id);
+        self.structure_dirty = true;
+        self.feature_counts_dirty = true;
         Ok(())
     }
 
@@ -106,8 +139,18 @@ impl LayoutTree {
     ///
     /// Returns [`crate::RsswindError::Layout`] if `id` is unknown or `taffy` fails.
     pub fn set_text(&mut self, id: NodeId, text: Option<String>) -> Result<()> {
-        self.entry_mut(id)?.text = text;
-        self.mark_dirty(id)
+        let changed = {
+            let entry = self.entry_mut(id)?;
+            let differs = entry.text != text;
+            if differs {
+                entry.text = text;
+            }
+            differs
+        };
+        if changed {
+            self.mark_dirty(id)?;
+        }
+        Ok(())
     }
 
     /// Marks `id` and its ancestors dirty for the next incremental layout pass.
@@ -123,6 +166,7 @@ impl LayoutTree {
         };
         self.taffy.mark_dirty(taffy_id).map_err(|err| map_taffy_error(&err))?;
         mark_ancestors_dirty(&mut self.entries, id);
+        self.structure_dirty = true;
         Ok(())
     }
 
@@ -177,6 +221,16 @@ impl LayoutTree {
             caret_byte,
             selection,
         )
+    }
+
+    /// Measures exact soft-wrapped logical height for `textarea` / `field-sizing: content`.
+    pub fn measure_wrapped_height(
+        &mut self,
+        text: &str,
+        style: &crate::ir::TextStyle,
+        max_width: f32,
+    ) -> f32 {
+        self.text_measurer.measure_wrapped_height(text, style, max_width)
     }
 
     /// Replaces a leaf node's RGBA8 image reference and dirties layout only when changed.

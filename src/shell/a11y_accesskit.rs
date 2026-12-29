@@ -30,6 +30,7 @@ pub const fn to_accesskit_role(role: Role) -> accesskit::Role {
         Role::CheckBox => accesskit::Role::CheckBox,
         Role::Radio => accesskit::Role::RadioButton,
         Role::ProgressIndicator => accesskit::Role::ProgressIndicator,
+        Role::Tooltip => accesskit::Role::Tooltip,
     }
 }
 
@@ -100,6 +101,12 @@ fn apply_node_flags(item: &super::a11y::A11yNode, ak: &mut accesskit::Node) {
     }
     if item.invalid {
         ak.set_invalid(accesskit::Invalid::True);
+    }
+    if let Some(live) = item.live {
+        ak.set_live(match live {
+            super::a11y::A11yLive::Polite => accesskit::Live::Polite,
+            super::a11y::A11yLive::Assertive => accesskit::Live::Assertive,
+        });
     }
     if let Some(expanded) = item.expanded {
         ak.set_expanded(expanded);

@@ -20,3 +20,4 @@ lcov.info
 /*.png
 .vscode/
 .idea/
+_site/

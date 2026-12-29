@@ -98,7 +98,7 @@ pub(crate) fn is_pci_gpu_active(vendor: u32, device: u32, pci_bus_id: &str) -> b
 }
 
 /// Pure sysfs-root variant of [`is_pci_gpu_active`] suitable for deterministic unit tests.
-#[cfg(any(feature = "gpu", test))]
+#[cfg(any(all(feature = "gpu", target_os = "linux"), test))]
 #[must_use]
 pub(crate) fn is_pci_gpu_active_in(
     sysfs_root: &Path,
@@ -135,7 +135,7 @@ pub(crate) fn is_pci_gpu_active_in(
     false
 }
 
-#[cfg(any(feature = "gpu", test))]
+#[cfg(any(all(feature = "gpu", target_os = "linux"), test))]
 fn is_safe_pci_slot(slot: &str) -> bool {
     !slot.is_empty() && !slot.contains('/') && !slot.contains('\\') && !slot.contains("..")
 }

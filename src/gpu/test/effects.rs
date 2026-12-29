@@ -38,21 +38,23 @@ fn recommended_icd_hint_selects_igpu_glob_only_on_hybrid_nvidia_systems() {
     };
     let root = write_pci(
         "hint",
-        &[("0000:00:02.0", "0x8086\n", "active\n"), ("0000:01:00.0", "0x10de\n", "suspended\n")],
+        &[("0000_00_02.0", "0x8086\n", "active\n"), ("0000_01_00.0", "0x10de\n", "suspended\n")],
     );
     assert_eq!(recommended_icd_hint_in(&root, GpuPowerPreference::LowPower), Some("*intel*"));
     assert_eq!(recommended_icd_hint_in(&root, GpuPowerPreference::Auto), Some("*intel*"));
-    let _ = std::fs::write(root.join("0000:01:00.0/power/runtime_status"), "active\n");
+    let _ =
+        std::fs::write(root.join("0000_01_00.0").join("power").join("runtime_status"), "active\n");
     assert_eq!(recommended_icd_hint_in(&root, GpuPowerPreference::Auto), None);
     let _ = std::fs::remove_dir_all(&root);
 
     // AMD APU (active) + NVIDIA dGPU (suspended) in Auto mode must keep `*radeon*`.
     let amd = write_pci(
         "amd",
-        &[("0000:04:00.0", "0x1002\n", "active\n"), ("0000:01:00.0", "0x10de\n", "suspended\n")],
+        &[("0000_04_00.0", "0x1002\n", "active\n"), ("0000_01_00.0", "0x10de\n", "suspended\n")],
     );
     assert_eq!(recommended_icd_hint_in(&amd, GpuPowerPreference::Auto), Some("*radeon*"));
-    let _ = std::fs::write(amd.join("0000:01:00.0/power/runtime_status"), "active\n");
+    let _ =
+        std::fs::write(amd.join("0000_01_00.0").join("power").join("runtime_status"), "active\n");
     assert_eq!(recommended_icd_hint_in(&amd, GpuPowerPreference::Auto), None);
     let _ = std::fs::remove_dir_all(&amd);
 }

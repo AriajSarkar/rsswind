@@ -5,7 +5,7 @@ use vello_gpu::{Scene, TextureBindings};
 
 use super::display_list_gpu_encode::encode_commands;
 use super::display_list_gpu_helpers::run_render_pass;
-use super::readback::{checked_axis, create_offscreen_target, submit_and_readback_rgba8};
+use super::readback::{checked_axis, submit_and_readback_rgba8};
 use super::renderer::GpuRenderer;
 use crate::error::Result;
 use crate::ir::Color;
@@ -49,7 +49,7 @@ impl GpuRenderer {
         self.reconfigure(w, h, wgpu::TextureFormat::Rgba8Unorm)?;
         let (scene, clear) = self.encode_display_list_scene(w, h, display_list, dpi_scale, None);
         let target =
-            create_offscreen_target(&self.device, display_list.width, display_list.height)?;
+            self.take_or_create_offscreen_target(display_list.width, display_list.height)?;
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("rsswind-gpu-dl-offscreen"),
         });
@@ -63,15 +63,20 @@ impl GpuRenderer {
             &mut encoder,
         );
         self.scene = Some(scene);
-        pass_res?;
-        submit_and_readback_rgba8(
+        if let Err(err) = pass_res {
+            self.offscreen_target = Some(target);
+            return Err(err);
+        }
+        let res = submit_and_readback_rgba8(
             &self.device,
             &self.queue,
             encoder,
             &target,
             display_list.width,
             display_list.height,
-        )
+        );
+        self.offscreen_target = Some(target);
+        res
     }
 
     /// Renders a [`DisplayList`] directly into a window `wgpu::SurfaceTexture`.
@@ -151,6 +156,10 @@ impl GpuRenderer {
     ) -> (Scene, Color) {
         let scale = sanitize_dpi_scale(dpi_scale);
         self.frame_gen = self.frame_gen.saturating_add(1);
+        if self.frame_gen.is_multiple_of(60) {
+            self.trim_idle();
+        }
+        self.mark_pipeline_cache_dirty();
         // Reset cached bindings only at frame start so textures evicted in the previous frame
         // stay bound until after its GPU submission completes.
         if self.image_cache.take_evicted() {

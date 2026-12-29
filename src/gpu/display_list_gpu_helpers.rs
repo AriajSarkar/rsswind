@@ -90,6 +90,69 @@ pub(crate) fn rounded_path(rect: Rect, radii: CornerRadii) -> BezPath {
     .to_path(0.1)
 }
 
+/// Inner elliptical rounded-rect contour wound opposite to `RoundedRect::to_path` (CW) so
+/// `Fill::NonZero` clips out the interior box for non-uniform rounded borders.
+pub(crate) fn elliptical_inner_path(
+    rect: Rect,
+    radii: CornerRadii,
+    [tw, rw, bw, lw]: [f32; 4],
+) -> BezPath {
+    let x0 = f64::from(rect.x + lw);
+    let y0 = f64::from(rect.y + tw);
+    let x1 = f64::from((rect.x + rect.width - rw).max(rect.x + lw));
+    let y1 = f64::from((rect.y + rect.height - bw).max(rect.y + tw));
+    let (w, h) = ((x1 - x0).max(0.0), (y1 - y0).max(0.0));
+    let rx = |r: f32, sw: f32| f64::from((r - sw).max(0.0)).min(w * 0.5);
+    let ry = |r: f32, sw: f32| f64::from((r - sw).max(0.0)).min(h * 0.5);
+    let (tlx, tly) = (rx(radii.top_left, lw), ry(radii.top_left, tw));
+    let (trx, try_) = (rx(radii.top_right, rw), ry(radii.top_right, tw));
+    let (brx, bry) = (rx(radii.bottom_right, rw), ry(radii.bottom_right, bw));
+    let (blx, bly) = (rx(radii.bottom_left, lw), ry(radii.bottom_left, bw));
+    let k = 0.552_284_749_830_793_6;
+    let mut p = BezPath::new();
+    p.move_to((x0 + tlx, y0));
+    p.curve_to((x0 + tlx * (1.0 - k), y0), (x0, y0 + tly * (1.0 - k)), (x0, y0 + tly));
+    p.line_to((x0, y1 - bly));
+    p.curve_to((x0, y1 - bly * (1.0 - k)), (x0 + blx * (1.0 - k), y1), (x0 + blx, y1));
+    p.line_to((x1 - brx, y1));
+    p.curve_to((x1 - brx * (1.0 - k), y1), (x1, y1 - bry * (1.0 - k)), (x1, y1 - bry));
+    p.line_to((x1, y0 + try_));
+    p.curve_to((x1, y0 + try_ * (1.0 - k)), (x1 - trx * (1.0 - k), y0), (x1 - trx, y0));
+    p.close_path();
+    p
+}
+
+pub(super) fn encode_ring(
+    scene: &mut vello_gpu::Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    ring: crate::ir::RingSpec,
+    clip: Option<Rect>,
+) {
+    use super::display_list_gpu_stroke::{expand_radii, expand_rect};
+    if ring.width <= 0.0 && ring.offset_width <= 0.0 {
+        return;
+    }
+    super::display_list_gpu_text::with_clip(scene, clip, |s| {
+        let draw = |sc: &mut vello_gpu::Scene, col: Color, exp: f32, w: f32| {
+            sc.set_paint(to_alpha_color(col));
+            sc.set_stroke(vello_gpu::kurbo::Stroke::new(f64::from(w)));
+            sc.stroke_path(&rounded_path(expand_rect(rect, exp), expand_radii(radii, exp, true)));
+        };
+        if ring.offset_width > 0.0 && ring.offset_color.a > 0.0 && !ring.inset {
+            draw(s, ring.offset_color, ring.offset_width * 0.5, ring.offset_width);
+        }
+        if ring.width > 0.0 && ring.color.a > 0.0 {
+            let d = if ring.inset {
+                -(ring.offset_width + ring.width * 0.5)
+            } else {
+                ring.offset_width + ring.width * 0.5
+            };
+            draw(s, ring.color, d, ring.width);
+        }
+    });
+}
+
 pub(crate) fn transform_to_affine(t: Transform2D, rect: Rect) -> Affine {
     let tx = f64::from(t.translate_x + t.translate_x_pct * rect.width);
     let ty = f64::from(t.translate_y + t.translate_y_pct * rect.height);
@@ -136,7 +199,22 @@ pub(crate) fn transform_to_affine(t: Transform2D, rect: Rect) -> Affine {
 pub(crate) fn render_settings_with_cache(
     cache: Option<&wgpu::PipelineCache>,
 ) -> vello_gpu::RenderSettings {
-    let mut settings = vello_gpu::RenderSettings::default();
+    use vello_gpu::{AtlasConfig, LayersConfig, MemorySettings, SizeU16};
+    let mem = MemorySettings {
+        glyph_atlas_config: AtlasConfig {
+            initial_atlas_count: 0,
+            max_atlases: 2,
+            atlas_size: (2048, 2048),
+            auto_grow: true,
+            ..AtlasConfig::default()
+        },
+        layers_config: LayersConfig {
+            max_textures: Some(8),
+            min_texture_size: SizeU16::new(256),
+            max_texture_size: SizeU16::new(2048),
+        },
+    };
+    let mut settings = vello_gpu::RenderSettings::default().with_memory_settings(mem);
     if let Some(handle) = cache {
         settings = settings.with_pipeline_cache(handle.clone());
     }

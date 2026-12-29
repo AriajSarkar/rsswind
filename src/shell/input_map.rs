@@ -84,12 +84,27 @@ pub fn convert_winit_key(event: &winit::event::KeyEvent, modifiers: ModifiersSta
 
 /// Applies queued frameless-window actions against the live `winit` window and event loop.
 pub fn execute_window_action(action: WindowAction, window: &Window, event_loop: &ActiveEventLoop) {
+    if execute_window_action_multi(action, window) {
+        event_loop.exit();
+    }
+}
+
+/// Applies queued frameless-window actions, returning `true` when the target window should close.
+#[must_use]
+pub fn execute_window_action_multi(action: WindowAction, window: &Window) -> bool {
     match action {
-        WindowAction::Minimize => window.set_minimized(true),
-        WindowAction::ToggleMaximize => window.set_maximized(!window.is_maximized()),
-        WindowAction::Close => event_loop.exit(),
+        WindowAction::Minimize => {
+            window.set_minimized(true);
+            false
+        }
+        WindowAction::ToggleMaximize => {
+            window.set_maximized(!window.is_maximized());
+            false
+        }
+        WindowAction::Close => true,
         WindowAction::DragWindow => {
             let _ = window.drag_window();
+            false
         }
     }
 }
@@ -114,53 +129,28 @@ pub fn sync_platform_window_hints(
     }
 }
 
-/// Runs the `winit` event loop with a [`super::winit_host::ShellHost`].
-///
-/// # Errors
-///
-/// Returns [`crate::RsswindError::Shell`] if event-loop creation or execution fails.
-pub fn run_shell_host<P: super::window::FramePresenter>(
-    config: super::window::WindowConfig,
-    app: crate::ui::AppState,
-    presenter: P,
-) -> crate::error::Result<()> {
-    let event_loop =
-        winit::event_loop::EventLoop::<super::winit_host::ShellEvent>::with_user_event()
-            .build()
-            .map_err(|err| crate::RsswindError::Shell {
-                message: format!("failed to build event loop: {err}"),
-            })?;
-    let proxy = event_loop.create_proxy();
-    let mut host = super::winit_host::ShellHost::new(config, app, presenter, proxy);
-    event_loop.run_app(&mut host).map_err(|err| crate::RsswindError::Shell {
-        message: format!("event loop failed: {err}"),
-    })?;
-    if let Some(err) = host.last_error().cloned() {
-        return Err(err);
-    }
-    Ok(())
-}
-
-/// Drains queued window actions from `app` and executes them against `window`.
-pub(super) fn drain_actions_for(
+/// Drains queued window actions from `app`, returning `true` if `WindowAction::Close` fired.
+pub(super) fn drain_actions_for_multi(
     app: &mut crate::ui::AppState,
     window: Option<&Window>,
-    event_loop: &ActiveEventLoop,
-) {
+) -> bool {
+    let mut close = false;
     if let Some(win) = window {
         for action in app.take_window_actions() {
-            execute_window_action(action, win, event_loop);
+            close |= execute_window_action_multi(action, win);
         }
     }
+    close
 }
 
-/// Builds and pushes an updated AccessKit tree snapshot if `adapter` is attached.
+/// Builds and pushes an updated AccessKit tree snapshot (with live toast region) if attached.
 pub(super) fn push_a11y_for(
     adapter: Option<&mut accesskit_winit::Adapter>,
     app: &crate::ui::AppState,
 ) {
     if let Some(ad) = adapter {
-        let tree = super::a11y::build_a11y_tree(app.root(), app.resolved(), app.focused());
+        let mut tree = super::a11y::build_a11y_tree(app.root(), app.resolved(), app.focused());
+        super::a11y::attach_live_announcement(&mut tree, app.toast_live_announcement());
         ad.update_if_active(|| super::a11y_accesskit::to_accesskit_update(&tree));
     }
 }
@@ -265,6 +255,7 @@ pub(super) fn render_and_present_frame<P: super::window::FramePresenter>(
         Some(err)
     } else {
         if let Some(win) = window {
+            super::winit_host::sync_ime_allowed(win, state, app);
             sync_ime_cursor_area(win, state, app);
         }
         presenter.present(app, w, h, state.scale_factor).err()
@@ -273,26 +264,28 @@ pub(super) fn render_and_present_frame<P: super::window::FramePresenter>(
     err
 }
 
-/// Advances animations and sets `winit` `ControlFlow` (`WaitUntil` while active, `Wait` when idle).
-pub(super) fn tick_animations_and_control_flow(
+/// Advances animations and overlays, returning the earliest wakeup deadline if any.
+pub(super) fn tick_window_timers(
     app: &mut crate::ui::AppState,
     state: &mut super::window::WindowState,
     last_anim_tick: &mut Option<std::time::Instant>,
-    event_loop: &ActiveEventLoop,
-) {
+) -> Option<std::time::Instant> {
+    let now = std::time::Instant::now();
+    if app.tick_overlays(now) {
+        state.request_redraw();
+    }
+    let mut deadline = app.next_overlay_deadline();
     if app.has_active_animations() {
-        let now = std::time::Instant::now();
         let dt_ms = last_anim_tick
             .map_or(16.6, |prev| now.saturating_duration_since(prev).as_secs_f32() * 1000.0);
         *last_anim_tick = Some(now);
         if app.tick_animations(dt_ms) {
             state.request_redraw();
         }
-        event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
-            now + std::time::Duration::from_millis(16),
-        ));
+        let anim_at = now + std::time::Duration::from_millis(16);
+        deadline = Some(deadline.map_or(anim_at, |d| d.min(anim_at)));
     } else {
         *last_anim_tick = None;
-        event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
     }
+    deadline
 }

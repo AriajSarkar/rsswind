@@ -4,10 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::anim::{AnimValue, AnimationScheduler};
-use crate::css::{
-    ContainerScope, Declaration, ElementState, MediaEnv, RuleIndex, Stylesheet,
-    apply_inline_declarations_cow, parse_stylesheet, resolve_node_style_cow_with_containers,
-};
+use crate::css::{ContainerScope, ElementState, MediaEnv, RuleIndex, Stylesheet};
 use crate::error::Result;
 use crate::ir::{ComputedStyle, ContainerType, Diagnostic, NodeId, Rect, RgbaImage};
 use crate::layout::LayoutTree;
@@ -15,16 +12,20 @@ use crate::layout::LayoutTree;
 use super::events::PseudoState;
 use super::node::Node;
 use super::query::effective_tag;
-use super::runtime::{AppState, CachedNodeStyle};
+use super::runtime::AppState;
 use super::runtime_anim::{queue_style_animations, queue_style_transitions};
-use super::runtime_style::{input_or_node_text, push_unique_diagnostics};
+use super::runtime_cache::{InlineDeclCache, StyleCache};
+use super::runtime_style::input_or_node_text;
+use super::runtime_style_resolve::resolve_or_reuse_style;
 use super::runtime_virtual::build_element_summary;
 
+#[allow(clippy::struct_excessive_bools)]
 pub(super) struct LayoutBuildCtx<'a> {
     pub(super) sheet: &'a Stylesheet,
     pub(super) rule_index: &'a RuleIndex,
     pub(super) has_sibling_comb: bool,
     pub(super) has_descendant_pseudo: bool,
+    pub(super) has_exact_nth: bool,
     pub(super) reuse_styles: bool,
     pub(super) env: &'a MediaEnv,
     pub(super) pseudo_states: &'a HashMap<NodeId, PseudoState>,
@@ -39,8 +40,8 @@ pub(super) struct LayoutBuildCtx<'a> {
     pub(super) anim_scheduler: &'a mut AnimationScheduler,
     pub(super) anim_overrides: &'a BTreeMap<NodeId, BTreeMap<String, AnimValue>>,
     pub(super) started_anims: &'a mut HashSet<(NodeId, String)>,
-    pub(super) inline_cache: &'a mut HashMap<String, Vec<Declaration>>,
-    pub(super) style_cache: &'a mut HashMap<NodeId, CachedNodeStyle>,
+    pub(super) inline_cache: &'a mut InlineDeclCache,
+    pub(super) style_cache: &'a mut StyleCache,
     pub(super) candidate_buf: &'a mut Vec<usize>,
     pub(super) live_ids: &'a mut HashSet<NodeId>,
     pub(super) containers: &'a mut Vec<ContainerScope>,
@@ -179,66 +180,6 @@ fn apply_runtime_size_overrides(
             style.min_height = Some(style.min_height.unwrap_or(0.0).max((lines as f32) * line_px));
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn resolve_or_reuse_style(
-    node: &Node,
-    summary: &ElementState,
-    ancestors: &[ElementState],
-    prev_siblings: &[ElementState],
-    parent_style: Option<&ComputedStyle>,
-    parent_vars: Option<&Arc<BTreeMap<String, String>>>,
-    ctx: &mut LayoutBuildCtx<'_>,
-) -> (ComputedStyle, Arc<BTreeMap<String, String>>, Option<Box<ComputedStyle>>) {
-    if node.has_explicit_style && node.classes.is_empty() && node.style_inline.is_none() {
-        return (node.style.clone(), parent_vars.cloned().unwrap_or_default(), None);
-    }
-    if ctx.reuse_styles
-        && let Some(cached) = ctx.style_cache.get(&node.node_id)
-    {
-        push_unique_diagnostics(&mut ctx.diagnostics, &cached.diagnostics);
-        return (cached.style.clone(), Arc::clone(&cached.vars), None);
-    }
-    let mut elem = summary.clone();
-    elem.ancestors = ancestors.to_vec();
-    elem.prev_siblings = prev_siblings.to_vec();
-    if ctx.has_descendant_pseudo && !node.children.is_empty() {
-        elem.descendants = super::runtime_virtual::build_descendants(node, ctx.pseudo_states);
-    }
-    let mut resolved = resolve_node_style_cow_with_containers(
-        ctx.sheet,
-        ctx.rule_index,
-        &elem,
-        parent_style,
-        parent_vars,
-        ctx.env,
-        ctx.containers,
-        ctx.candidate_buf,
-    );
-    if let Some(inline_css) = node.style_inline.as_deref() {
-        let decls = ctx.inline_cache.entry(inline_css.to_owned()).or_insert_with(|| {
-            parse_stylesheet(&format!("* {{ {inline_css} }}"))
-                .ok()
-                .and_then(|p| p.rules.into_iter().next())
-                .map_or_else(Vec::new, |r| r.declarations)
-        });
-        if !decls.is_empty() {
-            apply_inline_declarations_cow(&mut resolved, decls, ctx.env, false);
-        }
-    }
-    push_unique_diagnostics(&mut ctx.diagnostics, &resolved.diagnostics);
-    if ctx.reuse_styles {
-        ctx.style_cache.insert(
-            node.node_id,
-            CachedNodeStyle {
-                style: resolved.style.clone(),
-                vars: Arc::clone(&resolved.custom_properties),
-                diagnostics: resolved.diagnostics,
-            },
-        );
-    }
-    (resolved.style, resolved.custom_properties, resolved.starting_style)
 }
 
 #[allow(clippy::too_many_arguments)]

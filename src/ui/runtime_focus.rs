@@ -65,12 +65,16 @@ impl AppState {
         let had_sb_drag = self.interaction.active_scrollbar_drag.take().is_some();
         let had_text_drag = self.interaction.active_text_drag.take().is_some();
         let had_resize_drag = self.interaction.active_resize_drag.take().is_some();
+        let had_drag = self.interaction.active_drag.take().is_some_and(|d| d.started);
+        let had_tip = self.interaction.tooltip.dismiss();
         if !had_hover
             && !had_active
             && !had_sb_hover
             && !had_sb_drag
             && !had_text_drag
             && !had_resize_drag
+            && !had_drag
+            && !had_tip
         {
             return self.event_result(false, None, None, None);
         }
@@ -91,12 +95,16 @@ impl AppState {
         let had_sb_drag = self.interaction.active_scrollbar_drag.take().is_some();
         let had_text_drag = self.interaction.active_text_drag.take().is_some();
         let had_resize_drag = self.interaction.active_resize_drag.take().is_some();
+        let had_drag = self.interaction.active_drag.take().is_some_and(|d| d.started);
+        let had_tip = self.interaction.tooltip.dismiss();
         let changed = had_active
             || had_hover
             || had_sb_hover
             || had_sb_drag
             || had_text_drag
-            || had_resize_drag;
+            || had_resize_drag
+            || had_drag
+            || had_tip;
         if changed {
             self.hover_key_prev.clear();
             self.hover_key_next.clear();

@@ -13,6 +13,11 @@ use crate::ir::{AlignMode, DisplayMode, FlexDirection, NodeId, ResolvedNode};
 use crate::layout::style_convert::scale_text_style;
 use crate::layout::text::{TextDirection, TextMeasurer};
 
+pub(crate) fn uses_last_baseline(style: &crate::ir::ComputedStyle) -> bool {
+    style.align_items == AlignMode::LastBaseline
+        || style.align_self == Some(AlignMode::LastBaseline)
+}
+
 pub(crate) fn apply_last_baseline_alignment(
     nodes: &mut [ResolvedNode],
     text_measurer: &mut TextMeasurer,
@@ -85,10 +90,9 @@ fn node_last_baseline(
             + node.style.borders.right.width;
         let max_w = (node.bounds.width - pad_x).max(0.0);
         let scaled = scale_text_style(&node.style.text, node.style.zoom);
-        let layout = text_measurer.build_layout(text, &scaled, Some(max_w), TextDirection::Auto);
-        let inv = 1.0 / text_measurer.dpi_scale();
-        if let Some(last_line) = layout.lines().last() {
-            return pad_top + last_line.metrics().baseline * inv;
+        let metrics = text_measurer.measure_cached(text, &scaled, Some(max_w), TextDirection::Auto);
+        if metrics.line_count > 0 {
+            return pad_top + metrics.last_baseline;
         }
     }
     if let Some(&last_cid) = node.children.last()

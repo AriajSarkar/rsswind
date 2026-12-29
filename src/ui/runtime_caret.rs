@@ -1,11 +1,14 @@
 //! Focused input caret, selection, `input_scroll_x`, and textarea vertical scroll injection.
 
-use crate::ir::{Color, CornerRadii, NodeId, Rect};
+use crate::ir::{Color, NodeId, Rect};
 use crate::paint::{DisplayList, DrawCommand, inner_border_box};
 
 use super::node::NodeKind;
 use super::runtime::AppState;
-use super::runtime_style::clamp_boundary;
+use super::runtime_caret_draw::{
+    emit_selection_and_preedit, find_text_run_idx, intersect_rect,
+    resolve_input_text_and_selection, shift_input_draw_commands,
+};
 
 pub(super) fn inject_focused_input_caret_and_selection(
     app: &mut AppState,
@@ -28,7 +31,7 @@ pub(super) fn inject_focused_input_caret_and_selection(
     let Some(rn) = app.resolved.iter().find(|n| n.id == fid).cloned() else {
         return;
     };
-    let (text_str, eff_caret, eff_sel) = resolve_input_text_and_selection(ui_node);
+    let edit = resolve_input_text_and_selection(ui_node);
     let (content_rect, _) = inner_border_box(rn.bounds, rn.style.radii, rn.style.borders);
     let caret_color = rn.style.caret_color.unwrap_or(rn.style.text.color);
     let clip = rn.clip_rect.or(Some(content_rect));
@@ -37,12 +40,23 @@ pub(super) fn inject_focused_input_caret_and_selection(
     let base_text_style = rn.style.text.clone();
     let text_aa = rn.style.text_aa;
     let (mut caret_rect, mut sel_rects) = app.layout_tree.measure_input_caret_and_selection(
-        &text_str,
+        &edit.text,
         &base_text_style,
         content_rect,
-        eff_caret,
-        eff_sel,
+        edit.caret,
+        edit.selection,
     );
+    let mut preedit_rects = edit.preedit_range.map_or_else(Vec::new, |range| {
+        app.layout_tree
+            .measure_input_caret_and_selection(
+                &edit.text,
+                &base_text_style,
+                content_rect,
+                edit.caret,
+                Some(range),
+            )
+            .1
+    });
     let is_multiline = ui_node.multiline;
     let (sx, sy) = app.update_input_scroll(fid, content_rect, &mut caret_rect, is_multiline);
     if sx != 0.0 || sy != 0.0 {
@@ -55,21 +69,24 @@ pub(super) fn inject_focused_input_caret_and_selection(
             sr.x -= sx;
             sr.y -= sy;
         }
+        for pr in &mut preedit_rects {
+            pr.x -= sx;
+            pr.y -= sy;
+        }
     }
     app.set_last_caret_rect(caret_rect);
     let _ = scale;
     let insert_at = find_text_run_idx(dl, content_rect, rn.bounds).unwrap_or(dl.commands.len());
-    for rect in sel_rects.iter().copied().rev() {
-        dl.commands.insert(
-            insert_at,
-            DrawCommand::FillRect {
-                rect,
-                radii: CornerRadii::ZERO,
-                color: sel_fill,
-                clip,
-            },
-        );
-    }
+    emit_selection_and_preedit(
+        dl,
+        insert_at,
+        &sel_rects,
+        &preedit_rects,
+        caret_rect,
+        sel_fill,
+        caret_color,
+        clip,
+    );
     if let Some(fg) = sel_text
         && !sel_rects.is_empty()
     {
@@ -85,7 +102,7 @@ pub(super) fn inject_focused_input_caret_and_selection(
             if fg_clip.width > 0.0 && fg_clip.height > 0.0 {
                 dl.commands.push(DrawCommand::TextRun {
                     bounds: shifted_bounds,
-                    text: text_str.clone(),
+                    text: edit.text.clone(),
                     style: fg_style.clone(),
                     aa_mode: text_aa,
                     text_indent: 0.0,
@@ -93,14 +110,6 @@ pub(super) fn inject_focused_input_caret_and_selection(
                 });
             }
         }
-    }
-    if let Some(cr) = caret_rect {
-        dl.commands.push(DrawCommand::FillRect {
-            rect: cr,
-            radii: CornerRadii::ZERO,
-            color: caret_color,
-            clip,
-        });
     }
 }
 
@@ -120,10 +129,13 @@ impl AppState {
         if ui.kind != NodeKind::Input || !ui.multiline || rem_y.abs() <= 0.01 {
             return None;
         }
-        let line_px = rn.style.text.line_height.unwrap_or(rn.style.text.font_size * 1.4);
-        #[allow(clippy::cast_precision_loss)]
-        let est_h = (ui.value.lines().count().max(1) as f32) * line_px;
-        let max_sy = (est_h - rn.bounds.height).max(0.0);
+        let (content_rect, _) = inner_border_box(rn.bounds, rn.style.radii, rn.style.borders);
+        let text_val = ui.value.clone();
+        let text_style = rn.style.text.clone();
+        let measured_h =
+            self.layout_tree
+                .measure_wrapped_height(&text_val, &text_style, content_rect.width);
+        let max_sy = (measured_h - content_rect.height).max(0.0);
         if max_sy <= 0.5 {
             return None;
         }
@@ -175,66 +187,5 @@ impl AppState {
             self.interaction.input_scroll.insert(id, [sx, sy]);
         }
         (sx, sy)
-    }
-}
-
-fn resolve_input_text_and_selection(
-    ui_node: &super::node::Node,
-) -> (String, usize, Option<(usize, usize)>) {
-    if let Some((pre, pre_cur)) = &ui_node.preedit {
-        let mut s = ui_node.value.clone();
-        let at = clamp_boundary(&s, ui_node.caret);
-        s.insert_str(at, pre);
-        let c = at + pre_cur.map_or(pre.len(), |(_, end)| clamp_boundary(pre, end));
-        let sel = pre_cur
-            .map(|(a, b)| (at + clamp_boundary(pre, a.min(b)), at + clamp_boundary(pre, a.max(b))))
-            .filter(|(a, b)| a < b)
-            .or_else(|| (!pre.is_empty()).then_some((at, at + pre.len())));
-        (s, c, sel)
-    } else {
-        (ui_node.value.clone(), ui_node.caret, ui_node.selection)
-    }
-}
-
-fn find_text_run_idx(dl: &DisplayList, content_rect: Rect, rn_bounds: Rect) -> Option<usize> {
-    dl.commands
-        .iter()
-        .position(
-            |cmd| matches!(cmd, DrawCommand::TextRun { bounds, .. } if *bounds == content_rect),
-        )
-        .or_else(|| {
-            dl.commands.iter().position(
-                |cmd| matches!(cmd, DrawCommand::TextRun { bounds, .. } if *bounds == rn_bounds),
-            )
-        })
-}
-
-fn shift_input_draw_commands(
-    dl: &mut DisplayList,
-    _id: NodeId,
-    content_rect: Rect,
-    rn_bounds: Rect,
-    sx: f32,
-    sy: f32,
-) {
-    if let Some(idx) = find_text_run_idx(dl, content_rect, rn_bounds)
-        && let Some(DrawCommand::TextRun {
-            bounds,
-            ..
-        }) = dl.commands.get_mut(idx)
-    {
-        bounds.x -= sx;
-        bounds.y -= sy;
-    }
-}
-
-fn intersect_rect(a: Rect, b: Rect) -> Rect {
-    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
-    let (x1, y1) = ((a.x + a.width).min(b.x + b.width), (a.y + a.height).min(b.y + b.height));
-    Rect {
-        x: x0,
-        y: y0,
-        width: (x1 - x0).max(0.0),
-        height: (y1 - y0).max(0.0),
     }
 }

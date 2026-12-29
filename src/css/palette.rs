@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
 use crate::ir::Color;
 
@@ -12,9 +13,22 @@ use super::palette_data_extra::EXTRA_PALETTE;
 
 const MAX_VAR_DEPTH: usize = 16;
 
-/// Returns the Tailwind v4.2 default theme custom property map.
+static SHARED_DEFAULTS: LazyLock<Arc<BTreeMap<String, String>>> =
+    LazyLock::new(|| Arc::new(build_default_tokens_map()));
+
+/// Returns the lazily initialized, shared Tailwind v4.2 default theme token map (`O(1)` clone).
+#[must_use]
+pub fn shared_default_theme_tokens() -> Arc<BTreeMap<String, String>> {
+    Arc::clone(&SHARED_DEFAULTS)
+}
+
+/// Returns the Tailwind v4.2 default theme custom property map (clones from shared static cache).
 #[must_use]
 pub fn default_theme_tokens() -> BTreeMap<String, String> {
+    SHARED_DEFAULTS.as_ref().clone()
+}
+
+fn build_default_tokens_map() -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     for (k, v) in CORE_TOKENS {
         map.insert((*k).to_owned(), (*v).to_owned());
@@ -45,21 +59,60 @@ pub fn palette_color(name: &str, shade: u16) -> Option<Color> {
     Some(gamut_map_oklch(l, c, h, 1.0))
 }
 
-/// Builds a combined token map from defaults, `@property` initial values, and `@theme` blocks.
+/// Resolves a `--color-<family>-<shade>` token directly to a linear-light [`Color`] without
+/// formatting or re-parsing an `oklch(...)` string.
 #[must_use]
-pub fn build_theme_map(sheet: &Stylesheet) -> BTreeMap<String, String> {
-    let mut map = default_theme_tokens();
+pub fn palette_color_by_var(var_name: &str) -> Option<Color> {
+    let rest = var_name.strip_prefix("--color-")?;
+    if rest.eq_ignore_ascii_case("white") {
+        return Some(Color::WHITE);
+    }
+    if rest.eq_ignore_ascii_case("black") {
+        return Some(Color::BLACK);
+    }
+    let (fam, shade_s) = rest.rsplit_once('-')?;
+    let shade = shade_s.parse::<u16>().ok()?;
+    palette_color(fam, shade)
+}
+
+/// Builds a shared theme token map, reusing `SHARED_DEFAULTS` via `Arc` when `sheet` has no
+/// `@property` initial values or `@theme` overrides.
+#[must_use]
+pub fn build_theme_map_arc(sheet: &Stylesheet) -> Arc<BTreeMap<String, String>> {
+    let has_props = sheet.properties.iter().any(|p| p.initial_value.is_some());
+    let has_themes = sheet.themes.iter().any(|t| !t.tokens.is_empty());
+    if !has_props && !has_themes {
+        return Arc::clone(&SHARED_DEFAULTS);
+    }
+    let mut map = Arc::clone(&SHARED_DEFAULTS);
+    let inner = Arc::make_mut(&mut map);
     for prop in &sheet.properties {
         if let Some(init) = &prop.initial_value {
-            map.insert(prop.name.clone(), init.clone());
+            inner.insert(prop.name.clone(), init.clone());
         }
     }
     for theme in &sheet.themes {
         for decl in &theme.tokens {
-            map.insert(decl.property.clone(), decl.value.clone());
+            inner.insert(decl.property.clone(), decl.value.clone());
         }
     }
     map
+}
+
+/// Looks up a default token value directly without cloning or allocating the full token map.
+#[must_use]
+pub fn default_theme_value(name: &str) -> Option<&'static str> {
+    SHARED_DEFAULTS.get(name).map(String::as_str)
+}
+
+/// Builds a combined token map from defaults, `@property` initial values, and `@theme` blocks.
+#[must_use]
+pub fn build_theme_map(sheet: &Stylesheet) -> BTreeMap<String, String> {
+    let arc = build_theme_map_arc(sheet);
+    match Arc::try_unwrap(arc) {
+        Ok(map) => map,
+        Err(shared) => shared.as_ref().clone(),
+    }
 }
 
 /// Expands all `var(--name, fallback)` references with cycle and recursion guards.

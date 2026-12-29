@@ -1,0 +1,203 @@
+# rsswind — Complete LLM Coding Reference
+
+Direct GPU-rendered CSS and Tailwind CSS v4 UI engine for Rust (`edition = "2024"`, `rust-version = "1.96"`, `MIT OR Apache-2.0`, `unsafe_code = "deny"` in core, `rsswind-macros`, `rsswind-media`, and `rsswind-testkit`; single guarded `#[allow(unsafe_code)]` in `src/gpu/pipeline_cache.rs`).
+
+Mental model: **no HTML DOM, no JS, no WebView, no Servo `stylo`**. Build a Rust `ui::Node` tree -> expand Tailwind classes via `ThemeSheet` / `RuleIndex` -> compute CSS cascade (`cssparser 0.38.0` + `color 0.3.3`) -> run `taffy 0.17.0` + `parley 0.14.0` layout -> emit a flat `DisplayList` -> render straight to `vello_cpu 0.5.0` or `vello_gpu 0.5.0` (`wgpu 30.x`).
+
+Repository: `https://github.com/AriajSarkar/rsswind` | Docs: `https://docs.rs/rsswind`
+
+---
+
+## 1. Installation & Feature Flags (`Cargo.toml`)
+
+```sh
+cargo add rsswind
+cargo add rsswind --features shell,media,macros
+```
+
+- Check `Cargo.toml`, `assets/meta.json`, or `https://docs.rs/rsswind` for exact release versions.
+- `rsswind-testkit` is `publish = false` (workspace visual test helper only).
+
+| Feature | Default | Enables |
+| --- | --- | --- |
+| `cpu` | Yes | Pure-Rust CSS, layout, `vello_cpu` software rasterization |
+| `gpu` | No | `vello_gpu 0.5.0`, `wgpu 30`, `pollster 1.0.3` |
+| `shell` | No | `gpu` + `winit 0.30.13`, `accesskit 0.25.2`, `accesskit_winit 0.34.3`, `arboard 3.7.0` (`wayland-data-control`), `cursor-icon 1.2.0`, `notify 9.0.1` |
+| `bundled-fonts` | No | Opt-in application hook (zero font binaries are bundled in git) |
+| `macros` | No | `rsswind-macros` zero-dep compile-time `tw!` & `css_classes!` |
+| `media-svg` | No | `rsswind-media/svg` (`resvg 0.45.1`, straight-alpha `RGBA8`) |
+| `media-raster` | No | `rsswind-media/raster` (`image 0.25.10`: PNG/JPEG/WebP/GIF + `data:` URI) |
+| `media` | No | `media-svg` + `media-raster` |
+
+Key `rsswind::prelude` exports: `MediaEnv`, `Stylesheet`, `ThemeSheet`, `parse_stylesheet`, `parse_stylesheet_file`, `Result`, `RsswindError`, `tw::{button, button_box, div, input, p, scroll_view, span, text}`, `ui`, `AppState`, `Node`, `Role`, `VirtualRows`, `virtual_slice`.
+
+---
+
+## 2. Minimal Compiling Code Templates
+
+### Headless CPU Frame
+```rust
+use rsswind::paint::{build_display_list, rasterize_display_list};
+use rsswind::prelude::*;
+use rsswind::Color;
+
+fn main() -> Result<()> {
+    let tree = ui!(
+        div("flex flex-col gap-2 p-4 bg-slate-900") {
+            h1("Hello", "text-base font-semibold text-white"),
+            button("Run", "px-3 py-1 rounded bg-blue-600 text-white", id = "run"),
+        }
+    );
+    let sheet = ThemeSheet::new().color("brand", "#2563eb").compile_for_tree(&tree)?;
+    let mut app = AppState::new(tree, sheet);
+    let _snap = app.layout_frame(800.0, 600.0, 1.0)?;
+    let dl = build_display_list(
+        800,
+        600,
+        Color::TRANSPARENT,
+        app.resolved(),
+        app.stacking(),
+        &[], // 6th arg: hovered_scrollbars: &[NodeId]
+    );
+    let frame = rasterize_display_list(&dl)?;
+    assert_eq!(frame.rgba.len(), 800 * 600 * 4);
+    Ok(())
+}
+```
+Single-call shortcut on `AppState`: `let frame = app.render_cpu(800, 600, 1.0, Color::TRANSPARENT)?;`.
+
+### Native GPU Window (`features = ["shell"]`)
+```rust
+use rsswind::gpu::GpuBackendPreference;
+use rsswind::prelude::*;
+use rsswind::shell::{ShellPresenter, WindowConfig, run_shell};
+use rsswind::Color;
+
+fn main() -> Result<()> {
+    let tree = ui!(div("flex flex-col p-4") { span("Ready", "text-sm text-white") });
+    let sheet = ThemeSheet::new().compile_for_tree(&tree)?;
+    let app = AppState::new(tree, sheet);
+    let presenter = ShellPresenter::new(GpuBackendPreference::from_env(), Color::BLACK);
+    run_shell(WindowConfig::default(), app, presenter)
+}
+```
+`ShellHost` manages `HashMap<WindowId, WindowEntry<P>>` with `queue_window(...)`, `window_count()`, persistent `clipboard_mut()`, `window.theme()` / `ThemeChanged` -> `set_prefers_dark`, dynamic `set_ime_allowed`, and `HoveredFile`/`HoveredFileCancelled`/`DroppedFile`. `run_shell` stays single-window compatible.
+
+### Direct `.css` Loading
+```rust
+use rsswind::css::{Stylesheet, parse_stylesheet};
+use rsswind::Result;
+
+fn load() -> Result<Stylesheet> {
+    let inline = parse_stylesheet("@theme { --color-brand: oklch(0.6 0.2 250); } .card { padding: 12px; }")?;
+    let _tok = inline.theme_token("--color-brand");
+    // Stylesheet::from_file accepts impl AsRef<Path> and resolves nested @import (cycle-guarded):
+    // let disk = Stylesheet::from_file("assets/theme.css")?;
+    Ok(inline)
+}
+```
+
+### Virtualized 10k-Row List (`VirtualRows` + `virtual_slice`)
+```rust
+use rsswind::prelude::*;
+
+let spec = VirtualRows::new(10_000, 24.0, 240.0).overscan(2);
+let win = spec.window_at(480.0, 240.0); // visible_range, top_spacer, bottom_spacer, total_height
+let _range = virtual_slice(spec);
+let list = ui!(div("flex flex-col overflow-y-auto h-[240px]", virtual_rows = spec) {});
+```
+Use `app.virtual_window(id)` / `app.virtual_slice(id)` / `app.scroll_to_virtual_index(id, idx, ScrollAlign::Nearest)` at runtime. `DataGridState` adds 2D `Arrow*`/`Home`/`End`/`PageUp`/`PageDown`/`Enter`/`Space`, `Shift`/`Ctrl` multi-row select, and `app.sync_grid_scroll(container_id, &grid)`.
+
+### Animations (`AnimationScheduler`)
+```rust
+use rsswind::anim::{AnimationScheduler, EasingFunction, TransitionSpec};
+use rsswind::NodeId;
+
+let mut sched = AnimationScheduler::new();
+sched.start_transition_f32(NodeId(1), "opacity", 0.0, 1.0, TransitionSpec::new(200.0, EasingFunction::EaseOut));
+let outcome = sched.tick(16.0);
+assert!(outcome.active_count > 0); // NOT outcome.has_active!
+```
+
+### Optional Media & Compile-Time Macros
+- `rsswind-media` (`features = ["media"]`, `media-svg`, or `media-raster`): `DecodedImage { width, height, rgba }`, `MediaError`, `render_svg_rgba(&str, width, height, &SvgRenderOptions)` (options include `current_color`, `fill`, `stroke`, `stroke_width`), `decode_image_bytes`, `decode_data_uri`, `load_image_file`.
+- `rsswind-macros` (`features = ["macros"]`): `tw!("flex items-center gap-2 hover:bg-blue-500/80") -> &'static str` and `css_classes!("flex", "gap-2") -> &'static str`. Pure stdlib `proc_macro` (zero `syn`/`quote`/`proc-macro2`). Validates grammar, brackets, `!important`, control chars, and `rsswind`'s variant allowlist at compile time; CSS expansion stays at runtime.
+
+---
+
+## 3. LLM Gotchas (Do Not Hallucinate)
+
+1. **`build_display_list` has 6 args**, not 5: `(width, height, clear_color, nodes, stacking_order, hovered_scrollbars)`. Pass `&[]` when no scrollbars are hovered (or use `build_display_list_with_scrollbars`).
+2. **`TickOutcome` has no `has_active` field.** Fields are `active_count: usize`, `needs_redraw: bool`, `dirty_nodes: Vec<NodeId>`, `resolved_values: BTreeMap<(NodeId, String), AnimValue>`.
+3. **`Stylesheet::from_file(path: impl AsRef<Path>)`** — do not cast it to `fn(&str) -> Result<Stylesheet>`.
+4. **No browser APIs or legacy layout.** No JS runtime, DOM, `fetch`, `localStorage`, cookies, History API, floats/`clear`, legacy CSS tables (`border-collapse`/`table-layout`), multi-column/`break-*`, vertical writing modes, `@page`, `@counter-style`, or CSS Houdini.
+5. **`DisplayMode::Inline` is shrink-to-fit block** in `taffy 0.17.0` (no cross-sibling inline line-box wrapping).
+6. **No remote `http(s)://` image fetching** in `media-raster` (only local paths and `data:` URIs, for offline/DoS safety).
+7. **No bundled proprietary fonts.** Load fonts at runtime via `app.register_font_bytes(bytes)` (and `CpuRasterizer::register_font_bytes` / `GpuRenderer::register_font_bytes`).
+8. **Wayland `winit 0.30` caveat:** `HoveredFile`/`DroppedFile` work on X11, Windows, and macOS; native Wayland lacks incoming file-drop paths in `winit 0.30`.
+9. **Hybrid laptop NVIDIA dGPU rule:** Never call NVML when PCI `power/runtime_status` is `suspended`. `rsswind::gpu::recommended_icd_hint` returns `Some("*intel*")` / `Some("*radeon*")` / `Some("*asahi*")` when targeting an iGPU.
+
+---
+
+## 4. `ui!` Macro Surface (`src/ui/dsl.rs`)
+
+- **Containers (take `{ children... }`):** `div`, `header`, `aside`, `nav`, `main`, `footer`, `scroll_view`, `button_box`, `table`, `thead`, `tbody`, `tr`, `th`, `td` (any other ident creates `ui::element(stringify!($other)).class($c)`).
+- **Leaves / controls:** `div(cls)`, `span(text, cls)`, `p(text, cls)`, `h1(text, cls)`, `h2(text, cls)`, `h3(text, cls)`, `code(text, cls)`, `button(label, cls)`, `input(cls)`, `textarea(cls)`, `img(arc_rgba, cls)`, `icon(glyph, cls)`, `svg(markup, cls)`, `checkbox(checked, cls)`, `radio(checked, cls)`, `progress(value, max, cls)`.
+- **Children syntax:** nested nodes, `..iter_expr` (spread), `(node_expr)`.
+- **Attributes (`key = val`):** `id`, `node_id`, `tag`, `style`, `value`, `placeholder`, `label`, `role`, `tab_index`, `disabled`, `checked`, `expanded`, `window_action`, `virtual_rows`, `virtual_heights`, `multiline`, `indeterminate`, `open`, `required`, `invalid`, `read_only`, `auto_focus`, `modal`, `on_close`, `on_click`, `on_double_click`, `on_right_click`, `on_scroll`, `on_input`, `on_change`, `on_key`, `on_focus`, `on_blur`, `attr = (k, v)`, `theme` (`data-theme`), `grid` (`data-grid`).
+
+---
+
+## 5. Supported Tailwind v4 Variants (`src/css/tw_expand_variants.rs`)
+
+Unknown variants are **rejected** (never emitted unconditionally). Check `app.unexpanded_classes()`.
+
+- **Pseudo-classes:** `hover`, `focus`, `focus-within`, `focus-visible`, `active`, `disabled`, `enabled`, `checked`, `indeterminate`, `required`, `invalid`, `valid`, `read-only`, `open`, `first`, `last`, `only`, `odd`, `even`, `first-of-type`, `last-of-type`, `only-of-type`, `placeholder-shown`, `empty`, `rtl`, `ltr`.
+- **Pseudo-elements / child:** `selection`, `placeholder`, `before`, `after`, `marker`, `*` (`> *`), `**` (` *`), plus `starting:` (scoped to `@starting-style`).
+- **Media / responsive:** `dark`, `motion-reduce`, `motion-safe`, `any-hover`, `pointer-fine`, `pointer-coarse`, `any-pointer-fine`, `any-pointer-coarse`, `sm`, `md`, `lg`, `xl`, `2xl`, `max-sm`, `max-md`, `max-lg`, `max-xl`, `max-2xl`.
+- **Container queries:** `@sm`, `@md`, `@lg`, `@xl`, `@2xl`, `@3xl`, `@4xl`, `@max-sm`, `@max-md`, `@max-lg`, `@max-xl`, `@max-2xl`, `@max-3xl`, `@max-4xl`.
+- **Group / peer:** `group-{hover,focus,focus-visible,focus-within,active,disabled}`, `peer-{hover,checked,focus,disabled,invalid}`.
+- **Dynamic:** `data-[...]`, `aria-[...]`, `aria-<name>` (`="true"`), `not-[...]`, `has-[...]`, `supports-[...]`.
+
+See `utilities.html` and `css-support.html` for full prefix/property tables.
+
+---
+
+## 6. `RSSWIND_GPU` Environment Variable & Limits
+
+`GpuBackendPreference::from_env()` reads `RSSWIND_GPU` (case-insensitive; default OS policy: macOS `Metal`, Windows `DX12`/`Vulkan`, Linux `Vulkan`/`GL`, `LowPower`):
+- `integrated` | `low` -> `GpuPowerPreference::LowPower`
+- `discrete` | `high` -> `GpuPowerPreference::HighPerformance`
+- `auto` -> `GpuPowerPreference::Auto` (discrete only if Linux sysfs `runtime_status` is `active`)
+- `software` | `cpu` -> `GpuBackend::CpuFallback`
+
+| Constant | Value | Crate / Module |
+| --- | --- | --- |
+| `MAX_DIMENSION` / `MAX_PIXELS` | `4096` / `16_777_216` | `rsswind-media` |
+| `MAX_SVG_BYTES` / `MAX_IMAGE_BYTES` | `4 MiB` / `32 MiB` | `rsswind-media` |
+| `MAX_FRAME_PIXELS` | `33_554_432` (`8192x4096`) | `rsswind::paint` |
+| `MAX_LAYER_BUDGET_BYTES` / `MAX_LAYER_DEPTH` | `256 MiB` / `32` | `rsswind::paint` |
+| `MAX_INTERNED_ATOMS` / `MAX_INTERNED_BYTES` | `16_384` / `512 KiB` | `rsswind::css` |
+| `MAX_THEME_OVERRIDES` / `MAX_THEME_OVERRIDE_BYTES` | `2_048` / `128 KiB` | `rsswind::css` |
+| `MAX_SOURCE_SCAN_FILES` / `MAX_SOURCE_FILE_BYTES` | `512` / `1 MiB` | `rsswind::css` |
+| `MAX_SHAPE_CACHE_ENTRIES` / `MAX_SHAPE_CACHE_BYTES` | `2_048` / `4 MiB` | `rsswind::layout` |
+| `MAX_ACTIVE_LAYOUT_ENTRIES` / `MAX_SINGLE_TEXT_BYTES` | `16` / `256 KiB` | `rsswind::layout` |
+| `MAX_STYLE_CACHE_ENTRIES` / `MAX_STYLE_CACHE_BYTES` | `2_048` / `4 MiB` | `rsswind::ui` |
+| `MAX_INLINE_CACHE_ENTRIES` / `MAX_INLINE_CACHE_BYTES` | `512` / `256 KiB` | `rsswind::ui` |
+| `DEFAULT_TOOLTIP_DELAY_MS` / `MAX_VISIBLE_TOASTS` | `500` / `5` | `rsswind::ui` |
+
+`RsswindError` variants (`src/error.rs`): `CssParse { message, line, column }`, `Layout { message }`, `InvalidCanvasSize { width, height }`, `Gpu { message }`, `Shell { message }`, `Watch { message }`.
+
+---
+
+## 7. Partial (6) & Excluded (7) Coverage (`coverage/manifest.json`)
+
+**Partial (6):**
+1. `layout.display-inline-contents` — `contents`, `flow-root`, `inline-block` work; `DisplayMode::Inline` maps to shrink-to-fit `Block` (no cross-sibling inline line-box flow in `taffy 0.17.0`).
+2. `typo.list-hyphens-stretch` — list markers and `font-stretch` work; `hyphens` strips soft hyphens (`U+00AD`) and enables `BreakWord` on `auto` (no dictionary syllabification crate bundled).
+3. `bg.image-size-pos-repeat` — local paths & `data:` URIs via `media-raster`; CPU & GPU render size/position/repeat (incl. `Space`/`Round`), origin, `Fixed` attachment, and `bg_blend_mode` on `BackgroundImage`. Remote `http(s)://` intentionally skipped.
+4. `fx.blend-modes` — 12 separable + 4 W3C L2 non-separable + `plus-darker`/`plus-lighter` work on CPU & GPU WGSL (incl. `FillGradient` & `BackgroundImage` `bg_blend_mode`); `DrawCommand::FillRect` does not carry `blend_mode`.
+5. `fx.mask-geometry-props` — `MaskGeomPass` implements `mask-{size,position,repeat,mode,composite}` on GPU alongside CPU; `vello_gpu` `DestIn` composites mask alpha in sRGB (`~26`) vs CPU linear light (`~92`) on `MaskComposite::Subtract` gradients.
+6. `motion.will-change` — parsed into `ComputedStyle::will_change`; does not alter `vello_gpu` tiling/layer promotion yet.
+
+**Excluded (7):** JS DOM / Browser APIs; Legacy Floats & Clear; Legacy CSS Tables; Multi-column & `break-*`; Writing Modes & Vertical Text; Print & Paged Media (`@page`); `@counter-style` & CSS Houdini.

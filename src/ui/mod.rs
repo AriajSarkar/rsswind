@@ -1,5 +1,7 @@
 //! Fluent Rust UI builder, hit-testing, and headless application state machine.
 
+pub mod context_menu;
+pub mod data_grid;
 pub mod dsl;
 pub mod events;
 mod hit_targets;
@@ -8,17 +10,22 @@ mod interaction_state;
 pub mod node;
 mod node_builders;
 pub mod node_types;
+pub mod overlays;
 mod query;
 pub mod runtime;
 mod runtime_accessors;
 mod runtime_anim;
 mod runtime_anim_parse;
+mod runtime_cache;
 mod runtime_caret;
+mod runtime_caret_draw;
+mod runtime_dnd;
 mod runtime_events;
 mod runtime_focus;
 mod runtime_input;
 mod runtime_input_ops;
 mod runtime_media;
+mod runtime_overlays;
 mod runtime_pointer_text;
 mod runtime_popover;
 mod runtime_populate;
@@ -27,6 +34,7 @@ mod runtime_render;
 mod runtime_resize;
 mod runtime_scrollbar;
 mod runtime_style;
+mod runtime_style_resolve;
 mod runtime_virtual;
 mod runtime_widgets;
 mod scrollbar_snap;
@@ -55,6 +63,12 @@ mod tests_phase8;
 #[path = "test/phase8_media.rs"]
 mod tests_phase8_media;
 #[cfg(test)]
+#[path = "test/phase9_desktop.rs"]
+mod tests_phase9_desktop;
+#[cfg(test)]
+#[path = "test/phase9_perf.rs"]
+mod tests_phase9_perf;
+#[cfg(test)]
 #[path = "test/reconcile.rs"]
 mod tests_reconcile;
 #[cfg(test)]
@@ -64,6 +78,8 @@ mod tests_round3;
 #[path = "test/runtime.rs"]
 mod tests_runtime;
 
+pub use self::context_menu::{ContextMenuItem, ContextMenuState};
+pub use self::data_grid::DataGridState;
 #[cfg(feature = "shell")]
 pub use self::events::to_cursor_icon;
 pub use self::events::{
@@ -71,12 +87,15 @@ pub use self::events::{
     cycle_focus, hit_test,
 };
 pub use self::node::{
-    CaretMove, ClickHandler, FocusHandler, InputHandler, KeyCode, KeyEvent, KeyHandler, Node,
-    NodeKind, Role, ScrollHandler, WindowAction,
+    CaretMove, ClickHandler, DropHandler, FileDropHandler, FocusHandler, InputHandler, KeyCode,
+    KeyEvent, KeyHandler, Node, NodeKind, Role, ScrollHandler, WindowAction,
 };
 pub use self::node_builders::{
     button, checkbox, div, element, icon, img, input, progress, radio, scroll_view, svg, text,
     textarea,
+};
+pub use self::overlays::{
+    DEFAULT_TOOLTIP_DELAY_MS, MAX_VISIBLE_TOASTS, ToastItem, ToastKind, ToastQueue, TooltipState,
 };
 pub use self::runtime::{AppState, FrameStats};
 pub use self::virtual_heights::VirtualHeights;

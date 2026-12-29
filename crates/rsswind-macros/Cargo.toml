@@ -1,0 +1,30 @@
+[package]
+name = "rsswind-macros"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+description = "Zero-dependency compile-time Tailwind CSS v4 class validation macros for rsswind"
+repository = "https://github.com/AriajSarkar/rsswind"
+documentation = "https://docs.rs/rsswind-macros"
+keywords = ["tailwind", "css", "macro", "rsswind"]
+categories = ["gui", "development-tools::procedural-macro-helpers"]
+include = [
+    "/Cargo.toml",
+    "/src/**",
+]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

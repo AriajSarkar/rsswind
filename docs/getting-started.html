@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Getting Started — rsswind</title>
+  <meta name="description" content="Install rsswind, choose Cargo feature flags, render your first CPU frame, and launch a GPU-backed winit desktop window.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/layout.css">
+  <link rel="stylesheet" href="assets/components.css">
+  <link rel="stylesheet" href="assets/dynamic.css">
+  <script src="assets/search-index.js" defer></script>
+  <script src="assets/site.js" defer></script>
+  <script src="assets/dynamic.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-left">
+    <button class="icon-btn menu-btn" type="button" data-menu-toggle aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14c2-4 5-5 8-2s6 2 8-2"/><path d="M4 18c2-4 5-5 8-2s6 2 8-2" opacity=".65"/></svg></span>
+      <span>rsswind</span>
+    </a>
+    <select class="version-select tabular" data-version-select aria-label="Documentation version"><option value="">Latest</option></select>
+  </div>
+  <div class="topbar-right">
+    <button class="search-btn" type="button" data-search-open aria-label="Search documentation">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Search docs</span><kbd>Ctrl K</kbd>
+    </button>
+    <button class="icon-btn" type="button" data-theme-toggle aria-label="Theme: system" title="Cycle theme: System / Light / Dark">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <a class="icon-btn" href="https://github.com/AriajSarkar/rsswind" aria-label="GitHub repository">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.5 9.5 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+    </a>
+  </div>
+</header>
+<div class="drawer-backdrop" data-drawer-backdrop></div>
+
+<div class="shell">
+  <aside class="sidebar" id="sidebar" data-sidebar aria-label="Documentation">
+    <div class="nav-group"><div class="nav-label">Start</div>
+      <a class="nav-link" href="index.html">Overview</a>
+      <a class="nav-link" href="getting-started.html" aria-current="page">Getting Started</a>
+      <a class="nav-link" href="guides.html">Recipes &amp; Guides</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Core Engine</div>
+      <a class="nav-link" href="styling.html">Styling &amp; ThemeSheet</a>
+      <a class="nav-link" href="utilities.html">Supported Utilities</a>
+      <a class="nav-link" href="css-support.html">CSS Properties &amp; At-Rules</a>
+      <a class="nav-link" href="ui-runtime.html">UI Runtime &amp; Widgets</a>
+      <a class="nav-link" href="rendering-gpu.html">Layout, GPU &amp; Shell</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Ecosystem</div>
+      <a class="nav-link" href="subcrates.html">Subcrates &amp; Examples</a>
+      <a class="nav-link" href="api-reference.html">API &amp; Coverage Map</a>
+      <a class="nav-link" href="llms.txt">LLM Index</a>
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    <section class="glass page-header reveal">
+      <span class="eyebrow">Start</span>
+      <h1>Getting Started</h1>
+      <p>Install the lean CPU default for tests and headless rendering, or enable <code>gpu</code>, <code>shell</code>, <code>macros</code>, and <code>media</code> for full native desktop windows.</p>
+    </section>
+
+    <section class="glass section reveal delay-1" id="install">
+      <h2>Installation &amp; Requirements</h2>
+      <p><code>rsswind</code> targets Rust <strong>Edition 2024</strong> with <strong>MSRV 1.96</strong> and keeps <code>unsafe_code = "deny"</code> across the engine (only a tightly scoped pipeline-cache call in <code>src/gpu/pipeline_cache.rs</code> opts into <code>unsafe</code>).</p>
+      <div class="code-wrap">
+        <div class="code-head"><span>shell</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="c"># Minimal CPU default (cssparser, color, taffy, parley, vello_cpu)</span>
+cargo add rsswind
+
+<span class="c"># Full desktop app stack (hardware GPU, winit, AccessKit, clipboard, media, macros)</span>
+cargo add rsswind --features shell,media,macros</code></pre>
+      </div>
+    </section>
+
+    <section class="glass section" id="features">
+      <h2>Feature Flags</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Feature</th><th>Default</th><th>Enables</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>cpu</code></td><td>Yes</td><td>—</td><td>Deterministic <code>vello_cpu 0.5</code> software renderer and core engine</td></tr>
+            <tr><td><code>gpu</code></td><td>No</td><td><code>pollster</code>, <code>vello_gpu 0.5</code>, <code>wgpu 30</code></td><td>Direct hardware GPU rendering, tight-bbox scratch, guarded <code>PipelineCache</code></td></tr>
+            <tr><td><code>shell</code></td><td>No</td><td><code>gpu</code>, <code>winit 0.30.13</code>, <code>accesskit_winit</code>, <code>arboard</code>, <code>cursor-icon</code>, <code>notify</code></td><td>Multi-window <code>ShellHost</code>, <code>ShellPresenter</code>, OS clipboard, IME, hot-reload watcher</td></tr>
+            <tr><td><code>macros</code></td><td>No</td><td><code>rsswind-macros</code></td><td>Zero-dependency compile-time <code>tw!</code> and <code>css_classes!</code> grammar validators</td></tr>
+            <tr><td><code>media-svg</code></td><td>No</td><td><code>rsswind-media/svg</code> (<code>resvg</code>)</td><td>DoS-bounded inline SVG rasterization to straight RGBA8</td></tr>
+            <tr><td><code>media-raster</code></td><td>No</td><td><code>rsswind-media/raster</code> (<code>image</code>)</td><td>PNG/JPEG/WebP/GIF, local file, and <code>data:</code> URI decoding</td></tr>
+            <tr><td><code>media</code></td><td>No</td><td><code>media-svg</code> + <code>media-raster</code></td><td>Convenience umbrella for both SVG and raster media</td></tr>
+            <tr><td><code>bundled-fonts</code></td><td>No</td><td>—</td><td>Opt-in app hook; no proprietary font binaries ship in git</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="glass section" id="first-cpu">
+      <h2>First Headless CPU Frame</h2>
+      <p>The default feature set runs everywhere — including CI containers with no display server or GPU driver.</p>
+      <div class="code-wrap">
+        <div class="code-head"><span>rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> rsswind::paint::{build_display_list, rasterize_display_list};
+<span class="k">use</span> rsswind::prelude::*;
+<span class="k">use</span> rsswind::<span class="t">Color</span>;
+
+<span class="k">fn</span> <span class="f">main</span>() -&gt; <span class="t">Result</span>&lt;()&gt; {
+    <span class="k">let</span> root = <span class="f">div</span>(<span class="s">"flex items-center justify-center w-[320px] h-[160px] bg-slate-900"</span>)
+        .<span class="f">child</span>(<span class="f">text</span>(<span class="s">"Hello, rsswind"</span>, <span class="s">"text-white text-sm font-semibold"</span>));
+    <span class="k">let</span> sheet = <span class="t">ThemeSheet</span>::<span class="f">new</span>().<span class="f">compile_for_tree</span>(&amp;root)?;
+    <span class="k">let mut</span> app = <span class="t">AppState</span>::<span class="f">new</span>(root, sheet);
+    app.<span class="f">set_media_env</span>(<span class="t">MediaEnv</span> {
+        viewport_width: <span class="n">320.0</span>,
+        viewport_height: <span class="n">160.0</span>,
+        prefers_dark: <span class="k">true</span>,
+        ..<span class="t">MediaEnv</span>::<span class="f">default</span>()
+    });
+    <span class="k">let</span> _ = app.<span class="f">layout_frame</span>(<span class="n">320.0</span>, <span class="n">160.0</span>, <span class="n">1.0</span>)?;
+    <span class="k">let</span> dl = <span class="f">build_display_list</span>(
+        <span class="n">320</span>,
+        <span class="n">160</span>,
+        <span class="t">Color</span>::<span class="f">from_srgb_u8</span>(<span class="n">15</span>, <span class="n">23</span>, <span class="n">42</span>, <span class="n">255</span>),
+        app.<span class="f">resolved</span>(),
+        app.<span class="f">stacking</span>(),
+        &amp;[],
+    );
+    <span class="k">let</span> frame = <span class="f">rasterize_display_list</span>(&amp;dl)?;
+    <span class="m">assert_eq!</span>(frame.rgba.len(), <span class="n">320</span> * <span class="n">160</span> * <span class="n">4</span>);
+    <span class="t">Ok</span>(())
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="glass section" id="first-window">
+      <h2>First Native GPU Window</h2>
+      <p>With <code>features = ["shell"]</code>, wire <code>AppState</code> into <code>ShellPresenter</code> and <code>run_shell</code>. Idle windows sleep on <code>ControlFlow::Wait</code> for 0% CPU usage.</p>
+      <div class="code-wrap">
+        <div class="code-head"><span>rust · feature = "shell"</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> rsswind::gpu::<span class="t">GpuBackendPreference</span>;
+<span class="k">use</span> rsswind::prelude::*;
+<span class="k">use</span> rsswind::shell::{<span class="t">ShellPresenter</span>, <span class="t">WindowConfig</span>, run_shell};
+<span class="k">use</span> rsswind::<span class="t">Color</span>;
+
+<span class="k">fn</span> <span class="f">main</span>() -&gt; <span class="t">Result</span>&lt;()&gt; {
+    <span class="k">let</span> root = <span class="m">ui!</span>(
+        div(<span class="s">"flex flex-col gap-3 p-6 w-full h-full bg-slate-950 text-white"</span>) {
+            h1(<span class="s">"rsswind window"</span>, <span class="s">"text-lg font-bold"</span>),
+            button(<span class="s">"Click me"</span>, <span class="s">"px-4 py-2 rounded-lg bg-blue-600 text-white"</span>,
+                   on_click = |_| <span class="m">println!</span>(<span class="s">"clicked"</span>)),
+        }
+    );
+    <span class="k">let</span> sheet = <span class="t">ThemeSheet</span>::<span class="f">new</span>().<span class="f">compile_for_tree</span>(&amp;root)?;
+    <span class="k">let</span> app = <span class="t">AppState</span>::<span class="f">new</span>(root, sheet);
+    <span class="k">let</span> presenter = <span class="t">ShellPresenter</span>::<span class="f">new</span>(
+        <span class="t">GpuBackendPreference</span>::<span class="f">from_env</span>(),
+        <span class="t">Color</span>::<span class="f">from_srgb_u8</span>(<span class="n">10</span>, <span class="n">14</span>, <span class="n">24</span>, <span class="n">255</span>),
+    );
+    <span class="f">run_shell</span>(<span class="t">WindowConfig</span>::<span class="f">default</span>(), app, presenter)
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="glass section" id="release-profile">
+      <h2>Release Profile</h2>
+      <p>Enable only the optional features your application uses, and configure LTO and symbol stripping in your application crate's release profile for smaller native binaries.</p>
+      <div class="code-wrap">
+        <div class="code-head"><span>Cargo.toml (application binary)</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code>[profile.release]
+lto = <span class="s">"thin"</span>
+codegen-units = <span class="n">1</span>
+opt-level = <span class="s">"s"</span>
+strip = <span class="s">"symbols"</span></code></pre>
+      </div>
+    </section>
+
+    <div class="pager">
+      <a href="index.html">← Overview</a>
+      <a href="guides.html">Recipes &amp; Guides →</a>
+    </div>
+
+    <footer class="footer">
+      <span>rsswind · Getting Started</span>
+      <a href="https://docs.rs/rsswind">Full rustdoc on docs.rs ↗</a>
+    </footer>
+  </main>
+
+  <nav class="toc" aria-label="On this page">
+    <div class="nav-label">On this page</div>
+    <div class="toc-list">
+      <a class="toc-link" href="#install">Installation &amp; Requirements</a>
+      <a class="toc-link" href="#features">Feature Flags</a>
+      <a class="toc-link" href="#first-cpu">First Headless CPU Frame</a>
+      <a class="toc-link" href="#first-window">First Native GPU Window</a>
+      <a class="toc-link" href="#release-profile">Release Profile</a>
+    </div>
+  </nav>
+</div>
+
+<dialog class="search-dialog" data-search-dialog aria-label="Search documentation">
+  <input class="search-input" type="search" data-search-input placeholder="Search modules, APIs, features, macros…" autocomplete="off">
+  <div class="search-results" data-search-results></div>
+</dialog>
+</body>
+</html>

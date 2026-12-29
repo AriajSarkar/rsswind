@@ -134,6 +134,47 @@ fn set_sat(c: [f32; 3], target_sat: f32) -> [f32; 3] {
     out
 }
 
+/// Fills a rounded rectangle using linear-light compositing with any CSS [`BlendMode`].
+#[allow(clippy::too_many_arguments)]
+pub fn fill_rounded_rect_blended(
+    buf: &mut [u8],
+    buf_w: u32,
+    buf_h: u32,
+    rect: crate::ir::Rect,
+    radii: crate::ir::CornerRadii,
+    color: Color,
+    blend_mode: BlendMode,
+    clip: Option<crate::ir::Rect>,
+) {
+    if color.a <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
+        return;
+    }
+    if blend_mode == BlendMode::Normal {
+        super::scrollbar::fill_rounded_rect_linear(buf, buf_w, buf_h, rect, radii, color, clip);
+        return;
+    }
+    let Some((x0, y0, x1, y1)) = super::border::intersect_pixel_bounds(buf_w, buf_h, rect, clip)
+    else {
+        return;
+    };
+    for py in y0..y1 {
+        #[allow(clippy::cast_precision_loss)]
+        let cy = py as f32 + 0.5;
+        for px in x0..x1 {
+            #[allow(clippy::cast_precision_loss)]
+            let cx = px as f32 + 0.5;
+            let cov = super::border::rounded_rect_coverage(cx, cy, rect, radii);
+            if cov <= 1e-4 {
+                continue;
+            }
+            let idx = ((py * buf_w + px) * 4) as usize;
+            if let Some(pixel) = buf.get_mut(idx..idx + 4) {
+                blend_pixel_mode(pixel, color, cov, blend_mode);
+            }
+        }
+    }
+}
+
 /// Composites linear-light `src` with `coverage` and `mode` over straight RGBA8 `dst`.
 pub fn blend_pixel_mode(dst: &mut [u8], src: Color, coverage: f32, mode: BlendMode) {
     if mode == BlendMode::Normal {

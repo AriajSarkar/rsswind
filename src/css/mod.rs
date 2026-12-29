@@ -14,6 +14,7 @@ mod color_relative;
 mod effects_parse;
 mod gradient_parse;
 mod import_loader;
+mod intern;
 mod media;
 mod media_eval;
 mod palette;
@@ -51,9 +52,13 @@ mod tests_phase7;
 #[path = "test/phase8.rs"]
 mod tests_phase8;
 #[cfg(test)]
+#[path = "test/phase9.rs"]
+mod tests_phase9;
+#[cfg(test)]
 #[path = "test/round3.rs"]
 mod tests_round3;
 mod theme_sheet;
+mod theme_sheet_dx;
 mod tw_expand;
 mod tw_expand_anim;
 mod tw_expand_box;
@@ -97,14 +102,22 @@ pub use self::effects_parse::{
 };
 pub use self::gradient_parse::{parse_gradient, parse_mask};
 pub use self::import_loader::parse_stylesheet_file;
+pub use self::intern::{CssAtom, CssInterner, MAX_INTERNED_ATOMS, MAX_INTERNED_BYTES, hash_token};
 pub use self::media::{
     ContainerQuery, ContainerScope, CustomVariant, MediaEnv, PointerKind, expand_custom_variant,
     matches_container, matches_container_in, matches_media, matches_supports,
 };
-pub use self::palette::{build_theme_map, default_theme_tokens, palette_color, resolve_vars};
+pub use self::palette::{
+    build_theme_map, build_theme_map_arc, default_theme_tokens, default_theme_value, palette_color,
+    resolve_vars, shared_default_theme_tokens,
+};
 pub use self::rule_index::RuleIndex;
 pub use self::selector::{ElementState, Specificity, match_selector_list};
 pub use self::theme_sheet::ThemeSheet;
+pub use self::theme_sheet_dx::{
+    ClassDelta, MAX_SOURCE_FILE_BYTES, MAX_SOURCE_SCAN_FILES, MAX_THEME_OVERRIDE_BYTES,
+    MAX_THEME_OVERRIDES, expand_class_delta,
+};
 pub use self::tw_expand::{
     ExpandedRule, escape_class_selector, expand_class_list, expand_for_selector,
     expand_tokens_to_rules, expand_utility_class,

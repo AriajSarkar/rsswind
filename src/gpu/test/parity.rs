@@ -1,7 +1,7 @@
 //! Multi-frame GPU-vs-CPU parity tests for `ObjectFit::Contain`, `Scene::reset()`, and eviction.
 
 #[cfg(feature = "gpu")]
-pub(super) fn gpu_test_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn gpu_test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }

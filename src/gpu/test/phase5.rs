@@ -23,12 +23,12 @@ fn gpu_rt_pool_caps_depth_and_reuses_slots() {
         return;
     };
     let mut pool = super::rt_pool::RenderTargetPool::new(32, 32, wgpu::TextureFormat::Rgba8Unorm);
-    assert!(pool.ensure_slot(&gpu.device, 0).is_some());
-    assert!(pool.ensure_slot(&gpu.device, 2).is_some());
+    assert!(pool.ensure_slot(&gpu.device, 0, 1).is_some());
+    assert!(pool.ensure_slot(&gpu.device, 2, 1).is_some());
     assert_eq!(pool.allocated_len(), 3);
-    assert!(pool.ensure_slot(&gpu.device, 1).is_some());
+    assert!(pool.ensure_slot(&gpu.device, 1, 2).is_some());
     assert_eq!(pool.allocated_len(), 3);
-    assert!(pool.ensure_slot(&gpu.device, super::rt_pool::MAX_RT_POOL_DEPTH).is_none());
+    assert!(pool.ensure_slot(&gpu.device, super::rt_pool::MAX_RT_POOL_DEPTH, 2).is_none());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Incremental node reconciliation helpers (`upsert_leaf`, `upsert_container`, `retain_nodes`)
 //! for [`super::tree::LayoutTree`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use taffy::prelude::*;
@@ -9,11 +9,29 @@ use taffy::prelude::*;
 use crate::error::Result;
 use crate::ir::{ComputedStyle, NodeId, Rect, RgbaImage};
 use crate::layout::style_convert::{sanitize_zoom, to_taffy_style};
+pub(crate) use crate::layout::tree_edges::retain_live_nodes;
 use crate::layout::tree_edges::{
     attach_children, break_ancestor_cycle_for_children, dedup_children, mark_ancestors_dirty,
     parent_zoom_of, propagate_zoom, sync_parent_child_order,
 };
 use crate::layout::tree_types::{TreeEntry, make_leaf_entry, map_taffy_error};
+
+fn sync_and_zoom(
+    taffy: &mut TaffyTree<NodeId>,
+    entries: &mut HashMap<NodeId, TreeEntry>,
+    id: NodeId,
+    parent_zoom: f32,
+    order_chg: bool,
+    zoom_chg: bool,
+) -> Result<()> {
+    if order_chg {
+        sync_parent_child_order(taffy, entries, id)?;
+    }
+    if zoom_chg {
+        propagate_zoom(taffy, entries, id, parent_zoom);
+    }
+    Ok(())
+}
 
 pub(crate) fn upsert_leaf_entry(
     taffy: &mut TaffyTree<NodeId>,
@@ -31,7 +49,19 @@ pub(crate) fn upsert_leaf_entry(
         return Ok(true);
     }
     let parent_zoom = parent_zoom_of(entries, id);
-    let (style_changed, text_changed, image_changed, old_children, taffy_id, new_zoom) = {
+    let (
+        style_changed,
+        text_changed,
+        image_changed,
+        old_children,
+        taffy_id,
+        old_zoom,
+        new_zoom,
+        old_order,
+        old_display,
+        new_order,
+        new_display,
+    ) = {
         let Some(entry) = entries.get_mut(&id) else {
             return Ok(false);
         };
@@ -43,6 +73,9 @@ pub(crate) fn upsert_leaf_entry(
             _ => true,
         };
         let old = std::mem::take(&mut entry.children);
+        let oz = entry.effective_zoom;
+        let oo = entry.style.order;
+        let od = entry.style.display;
         if sc {
             entry.style = style;
         }
@@ -56,7 +89,7 @@ pub(crate) fn upsert_leaf_entry(
         if sc {
             entry.effective_zoom = nz;
         }
-        (sc, tc, ic, old, entry.taffy_id, nz)
+        (sc, tc, ic, old, entry.taffy_id, oz, nz, oo, od, entry.style.order, entry.style.display)
     };
     let had_children = !old_children.is_empty();
     if !style_changed && !text_changed && !image_changed && !had_children {
@@ -72,13 +105,12 @@ pub(crate) fn upsert_leaf_entry(
         }
         taffy.set_children(taffy_id, &[]).map_err(|err| map_taffy_error(&err))?;
     }
-    if style_changed {
-        let taffy_style = entries.get(&id).map(|e| to_taffy_style(&e.style, new_zoom));
-        if let Some(ts) = taffy_style {
-            taffy.set_style(taffy_id, ts).map_err(|err| map_taffy_error(&err))?;
-        }
-        sync_parent_child_order(taffy, entries, id)?;
-        propagate_zoom(taffy, entries, id, parent_zoom);
+    if style_changed && let Some(ts) = entries.get(&id).map(|e| to_taffy_style(&e.style, new_zoom))
+    {
+        taffy.set_style(taffy_id, ts).map_err(|err| map_taffy_error(&err))?;
+        let ord_chg = old_order != new_order || old_display != new_display;
+        let zoom_chg = (old_zoom - new_zoom).abs() > f32::EPSILON;
+        sync_and_zoom(taffy, entries, id, parent_zoom, ord_chg, zoom_chg)?;
     }
     if let Some(entry) = entries.get_mut(&id) {
         entry.dirty = true;
@@ -137,8 +169,17 @@ pub(crate) fn upsert_container_entry(
     }
     let parent_zoom = parent_zoom_of(entries, id);
     let display_mode = style.display;
-    let Some((style_changed, children_changed, old_children, taffy_id, new_zoom, had_leaf)) =
-        apply_container_fields(entries, id, style, &unique, parent_zoom)
+    let Some((
+        style_changed,
+        children_changed,
+        old_children,
+        taffy_id,
+        old_zoom,
+        new_zoom,
+        old_order,
+        old_display,
+        had_leaf,
+    )) = apply_container_fields(entries, id, style, &unique, parent_zoom)
     else {
         return Ok(false);
     };
@@ -156,17 +197,27 @@ pub(crate) fn upsert_container_entry(
             &unique,
         )?;
     }
-    if style_changed && let Some(ts) = entries.get(&id).map(|e| to_taffy_style(&e.style, new_zoom))
+    if style_changed
+        && let Some((ts, new_order)) =
+            entries.get(&id).map(|e| (to_taffy_style(&e.style, new_zoom), e.style.order))
     {
         taffy.set_style(taffy_id, ts).map_err(|err| map_taffy_error(&err))?;
-        if !children_changed {
+        if !children_changed && old_display != display_mode {
             let ordered =
                 crate::layout::tree_edges::resolve_taffy_children(entries, display_mode, &unique)?;
             taffy.set_children(taffy_id, &ordered).map_err(|err| map_taffy_error(&err))?;
         }
-        sync_parent_child_order(taffy, entries, id)?;
-    }
-    if style_changed || children_changed {
+        let ord_chg = old_order != new_order || old_display != display_mode;
+        let zoom_chg = (old_zoom - new_zoom).abs() > f32::EPSILON;
+        if ord_chg {
+            sync_parent_child_order(taffy, entries, id)?;
+        }
+        if zoom_chg || children_changed {
+            for &cid in &unique {
+                propagate_zoom(taffy, entries, cid, new_zoom);
+            }
+        }
+    } else if children_changed {
         for &cid in &unique {
             propagate_zoom(taffy, entries, cid, new_zoom);
         }
@@ -179,22 +230,30 @@ pub(crate) fn upsert_container_entry(
     Ok(true)
 }
 
+type ContainerDiff =
+    (bool, bool, Vec<NodeId>, taffy::NodeId, f32, f32, i32, crate::ir::DisplayMode, bool);
+
 fn apply_container_fields(
     entries: &mut HashMap<NodeId, TreeEntry>,
     id: NodeId,
     style: ComputedStyle,
     children: &[NodeId],
     parent_zoom: f32,
-) -> Option<(bool, bool, Vec<NodeId>, taffy::NodeId, f32, bool)> {
+) -> Option<ContainerDiff> {
     let entry = entries.get_mut(&id)?;
-    let sc = entry.style != style;
-    let cc = entry.children.as_slice() != children;
-    let hl = entry.text.is_some() || entry.image.is_some();
+    let (sc, cc, hl) = (
+        entry.style != style,
+        entry.children.as_slice() != children,
+        entry.text.is_some() || entry.image.is_some(),
+    );
     let old = if cc {
         entry.children.clone()
     } else {
         Vec::new()
     };
+    let oz = entry.effective_zoom;
+    let oo = entry.style.order;
+    let od = entry.style.display;
     if sc {
         entry.style = style;
     }
@@ -206,7 +265,7 @@ fn apply_container_fields(
     if sc {
         entry.effective_zoom = nz;
     }
-    Some((sc, cc, old, entry.taffy_id, nz, hl))
+    Some((sc, cc, old, entry.taffy_id, oz, nz, oo, od, hl))
 }
 
 fn replace_container_children(
@@ -234,38 +293,4 @@ fn replace_container_children(
     taffy
         .set_children(taffy_id, &taffy_children)
         .map_err(|err| map_taffy_error(&err))
-}
-
-pub(crate) fn retain_live_nodes(
-    taffy: &mut TaffyTree<NodeId>,
-    entries: &mut HashMap<NodeId, TreeEntry>,
-    order: &mut Vec<NodeId>,
-    root: &mut Option<NodeId>,
-    scroll_offsets: &mut HashMap<NodeId, [f32; 2]>,
-    keep: &HashSet<NodeId>,
-) {
-    let stale: Vec<(NodeId, taffy::NodeId)> = entries
-        .iter()
-        .filter(|(id, _)| !keep.contains(id))
-        .map(|(&id, e)| (id, e.taffy_id))
-        .collect();
-    if stale.is_empty() {
-        return;
-    }
-    let stale_set: HashSet<NodeId> = stale.iter().map(|&(id, _)| id).collect();
-    for entry in entries.values_mut() {
-        if entry.parent.is_some_and(|p| stale_set.contains(&p)) {
-            entry.parent = None;
-        }
-        entry.children.retain(|c| !stale_set.contains(c));
-    }
-    for (id, taffy_id) in stale {
-        entries.remove(&id);
-        let _ = taffy.remove(taffy_id);
-        scroll_offsets.remove(&id);
-    }
-    order.retain(|id| keep.contains(id));
-    if root.is_some_and(|r| !keep.contains(&r)) {
-        *root = None;
-    }
 }

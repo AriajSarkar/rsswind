@@ -31,16 +31,19 @@ pub(crate) fn apply_intrinsic_limits(
     entries: &HashMap<NodeId, TreeEntry>,
     text_measurer: &mut TextMeasurer,
     viewport: Rect,
-) -> Vec<(NodeId, taffy::Style)> {
+    prev_vals: &mut HashMap<NodeId, [Option<f32>; 4]>,
+) -> (Vec<(NodeId, taffy::Style)>, bool) {
     let targets: Vec<NodeId> = entries
         .iter()
         .filter(|(_, e)| has_intrinsic_limits(&e.style))
         .map(|(&id, _)| id)
         .collect();
     if targets.is_empty() {
-        return Vec::new();
+        prev_vals.clear();
+        return (Vec::new(), false);
     }
     let mut restored = Vec::with_capacity(targets.len());
+    let mut any_changed = false;
     for id in targets {
         let Some(entry) = entries.get(&id) else {
             continue;
@@ -59,32 +62,44 @@ pub(crate) fn apply_intrinsic_limits(
             .and_then(|p| p.style.height.map(|h| h * p.effective_zoom))
             .unwrap_or(viewport.height)
             .max(0.0);
-        let mut changed = false;
+        let mut resolved = [None; 4];
         if let Some(kind) = entry.style.min_width_intrinsic {
             let v = resolve_axis_intrinsic(entries, text_measurer, id, kind, true, avail_w);
             tstyle.min_size.width = length(v);
-            changed = true;
+            resolved[0] = Some(v);
         }
         if let Some(kind) = entry.style.max_width_intrinsic {
             let v = resolve_axis_intrinsic(entries, text_measurer, id, kind, true, avail_w);
             tstyle.max_size.width = length(v);
-            changed = true;
+            resolved[1] = Some(v);
         }
         if let Some(kind) = entry.style.min_height_intrinsic {
             let v = resolve_axis_intrinsic(entries, text_measurer, id, kind, false, avail_h);
             tstyle.min_size.height = length(v);
-            changed = true;
+            resolved[2] = Some(v);
         }
         if let Some(kind) = entry.style.max_height_intrinsic {
             let v = resolve_axis_intrinsic(entries, text_measurer, id, kind, false, avail_h);
             tstyle.max_size.height = length(v);
-            changed = true;
+            resolved[3] = Some(v);
         }
-        if changed && taffy.set_style(entry.taffy_id, tstyle).is_ok() {
+        let changed = prev_vals.get(&id).is_none_or(|prev| {
+            prev.iter().zip(resolved.iter()).any(|(a, b)| match (a, b) {
+                (Some(x), Some(y)) => (x - y).abs() > 0.05,
+                (None, None) => false,
+                _ => true,
+            })
+        });
+        if changed {
+            prev_vals.insert(id, resolved);
+            any_changed = true;
+            let _ = taffy.mark_dirty(entry.taffy_id);
+        }
+        if taffy.set_style(entry.taffy_id, tstyle).is_ok() {
             restored.push((id, original));
         }
     }
-    restored
+    (restored, any_changed)
 }
 
 pub(crate) fn restore_styles(

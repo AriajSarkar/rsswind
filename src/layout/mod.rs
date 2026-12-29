@@ -5,17 +5,21 @@ mod last_baseline;
 pub mod scroll;
 mod scroll_math;
 mod scrollbar;
+pub mod shared_text_cache;
+mod shared_text_key;
 pub mod stacking;
 mod style_convert;
 mod style_grid;
 mod subgrid;
 pub mod text;
 mod text_builder;
+mod text_caret;
 mod text_clamp;
 mod text_layout;
 mod text_metrics;
 mod text_wrap;
 pub mod tree;
+mod tree_compute;
 mod tree_edges;
 mod tree_ops;
 mod tree_reconcile;
@@ -49,6 +53,9 @@ mod tests_phase7;
 #[path = "test/phase8.rs"]
 mod tests_phase8;
 #[cfg(test)]
+#[path = "test/phase9_hardcore.rs"]
+mod tests_phase9_hardcore;
+#[cfg(test)]
 #[path = "test/round3.rs"]
 mod tests_round3;
 
@@ -66,10 +73,12 @@ pub use self::style_convert::{
     LogicalEdges, resolve_logical_edges, sanitize_zoom, scale_text_style, to_taffy_style,
 };
 pub use self::text::{
-    MAX_TEXT_MEASURE_ENTRIES, PAINT_WRAP_EPSILON, TextDirection, TextMeasurer, TextMetrics,
-    apply_hyphens, apply_text_transform, compute_half_leading, expand_tabs, format_list_marker,
-    measure_input_caret_and_selection, pixel_to_byte_offset, resolve_text_layout,
-    resolve_text_layout_with_indent, sanitize_dpi_scale,
+    CachedGlyph, CachedGlyphRun, CachedLineSpan, CachedShapedLayout, MAX_ACTIVE_LAYOUT_ENTRIES,
+    MAX_SHAPE_CACHE_BYTES, MAX_SHAPE_CACHE_ENTRIES, MAX_SINGLE_TEXT_BYTES,
+    MAX_TEXT_MEASURE_ENTRIES, PAINT_WRAP_EPSILON, ShapeKey, SharedTextCache, TextDirection,
+    TextMeasurer, TextMetrics, apply_hyphens, apply_text_transform, compute_half_leading,
+    expand_tabs, format_list_marker, measure_input_caret_and_selection, pixel_to_byte_offset,
+    resolve_text_layout, resolve_text_layout_with_indent, sanitize_dpi_scale,
 };
 pub use self::text_wrap::{compute_text_box_trim, move_cursor_visual};
 pub use self::tree::{ContainerQuerySize, LayoutSnapshot, LayoutTree, RelayoutStats};

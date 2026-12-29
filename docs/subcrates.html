@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subcrates &amp; Examples — rsswind</title>
+  <meta name="description" content="Optional workspace subcrates rsswind-macros, rsswind-media, and rsswind-testkit plus verified taskmgr_pilot and updater_pilot examples.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/layout.css">
+  <link rel="stylesheet" href="assets/components.css">
+  <link rel="stylesheet" href="assets/dynamic.css">
+  <script src="assets/search-index.js" defer></script>
+  <script src="assets/site.js" defer></script>
+  <script src="assets/dynamic.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-left">
+    <button class="icon-btn menu-btn" type="button" data-menu-toggle aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14c2-4 5-5 8-2s6 2 8-2"/><path d="M4 18c2-4 5-5 8-2s6 2 8-2" opacity=".65"/></svg></span>
+      <span>rsswind</span>
+    </a>
+    <select class="version-select tabular" data-version-select aria-label="Documentation version"><option value="">Latest</option></select>
+  </div>
+  <div class="topbar-right">
+    <button class="search-btn" type="button" data-search-open aria-label="Search documentation">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Search docs</span><kbd>Ctrl K</kbd>
+    </button>
+    <button class="icon-btn" type="button" data-theme-toggle aria-label="Theme: system" title="Cycle theme: System / Light / Dark">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <a class="icon-btn" href="https://github.com/AriajSarkar/rsswind" aria-label="GitHub repository">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.5 9.5 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+    </a>
+  </div>
+</header>
+<div class="drawer-backdrop" data-drawer-backdrop></div>
+
+<div class="shell">
+  <aside class="sidebar" id="sidebar" data-sidebar aria-label="Documentation">
+    <div class="nav-group"><div class="nav-label">Start</div>
+      <a class="nav-link" href="index.html">Overview</a>
+      <a class="nav-link" href="getting-started.html">Getting Started</a>
+      <a class="nav-link" href="guides.html">Recipes &amp; Guides</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Core Engine</div>
+      <a class="nav-link" href="styling.html">Styling &amp; ThemeSheet</a>
+      <a class="nav-link" href="utilities.html">Supported Utilities</a>
+      <a class="nav-link" href="css-support.html">CSS Properties &amp; At-Rules</a>
+      <a class="nav-link" href="ui-runtime.html">UI Runtime &amp; Widgets</a>
+      <a class="nav-link" href="rendering-gpu.html">Layout, GPU &amp; Shell</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Ecosystem</div>
+      <a class="nav-link" href="subcrates.html" aria-current="page">Subcrates &amp; Examples</a>
+      <a class="nav-link" href="api-reference.html">API &amp; Coverage Map</a>
+      <a class="nav-link" href="llms.txt">LLM Index</a>
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    <section class="glass page-header reveal">
+      <span class="eyebrow">Ecosystem · crates/ &amp; examples/</span>
+      <h1>Subcrates &amp; Examples</h1>
+      <p>The workspace keeps optional decoders, compile-time macros, and visual regression tooling in focused zero-cycle subcrates so downstream apps pay only for what they enable.</p>
+    </section>
+
+    <section class="glass section reveal delay-1" id="rsswind-macros">
+      <h2><code>rsswind-macros</code></h2>
+      <p>Zero-dependency proc-macro crate (empty <code>[dependencies]</code>) exporting <code>tw!</code> and <code>css_classes!</code>. Re-exported from the root crate behind <code>features = ["macros"]</code>.</p>
+      <ul>
+        <li>Validates balanced brackets/parentheses, non-empty arbitrary values, <code>!important</code> placement, and control characters.</li>
+        <li>Checks variant prefixes against <code>rsswind</code>'s supported variant allowlist plus <code>starting:</code>.</li>
+        <li><code>css_classes!("a b", "c d",)</code> joins validated segments with single ASCII spaces into a <code>&amp;'static str</code>.</li>
+      </ul>
+    </section>
+
+    <section class="glass section" id="rsswind-media">
+      <h2><code>rsswind-media</code> (SVG &amp; Raster Decoding)</h2>
+      <p>Published standalone on crates.io and re-integrated via <code>media-svg</code>, <code>media-raster</code>, or <code>media</code>. All decoded outputs return <code>DecodedImage</code> straight-alpha <code>RGBA8</code> buffers (errors via <code>MediaError</code>) guarded by strict DoS limits. <code>SvgRenderOptions</code> supports <code>current_color</code>, <code>fill</code>, <code>stroke</code>, and <code>stroke_width</code> overrides.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Constant</th><th>Limit</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>MAX_DIMENSION</code></td><td class="tabular"><code>4096 px</code></td><td>Maximum width or height per axis</td></tr>
+            <tr><td><code>MAX_PIXELS</code></td><td class="tabular"><code>16,777,216</code></td><td>Total pixel cap (<code>4096 × 4096</code>)</td></tr>
+            <tr><td><code>MAX_SVG_BYTES</code></td><td class="tabular"><code>4 MiB</code></td><td>Maximum inline or file SVG payload</td></tr>
+            <tr><td><code>MAX_IMAGE_BYTES</code></td><td class="tabular"><code>32 MiB</code></td><td>Maximum raster input payload</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="code-wrap">
+        <div class="code-head"><span>rust · feature = "svg" + "raster"</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> rsswind_media::{<span class="t">SvgRenderOptions</span>, decode_image_bytes, render_svg_rgba};
+
+<span class="k">let</span> icon = render_svg_rgba(
+    <span class="s">r#"&lt;svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"&gt;&lt;circle cx="12" cy="12" r="8" fill="currentColor"/&gt;&lt;/svg&gt;"#</span>,
+    <span class="n">24</span>,
+    <span class="n">24</span>,
+    &amp;<span class="t">SvgRenderOptions</span> {
+        current_color: <span class="t">Some</span>([<span class="n">56</span>, <span class="n">189</span>, <span class="n">248</span>, <span class="n">255</span>]),
+        ..<span class="t">SvgRenderOptions</span>::<span class="f">default</span>()
+    },
+)?;
+<span class="m">assert_eq!</span>(icon.rgba.len(), <span class="n">24</span> * <span class="n">24</span> * <span class="n">4</span>);
+
+<span class="c">// Raster helpers: decode_image_bytes(&amp;[u8]), decode_data_uri(&amp;str), load_image_file(&amp;Path)</span>
+<span class="k">let</span> _ = decode_image_bytes;</code></pre>
+      </div>
+      <p style="font-size:0.86rem;">External file references and nested sub-SVG data URIs are disabled inside <code>resvg::usvg</code>, and presentation overrides apply through a validated stylesheet rather than splicing untrusted XML.</p>
+    </section>
+
+    <section class="glass section" id="rsswind-testkit">
+      <h2><code>rsswind-testkit</code> (Visual Regression Helpers)</h2>
+      <p>Workspace QA crate (<code>publish = false</code>) offering PNG round-trip helpers (<code>write_png</code>, <code>load_png</code>), <code>CompareReport</code>, <code>TestkitError</code>, and hybrid RGBA SSIM comparison via <code>compare_rgba(actual, expected, width, height, category)</code>.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th><code>CompareCategory</code></th><th>Min SSIM</th><th>Max Pixel Diff %</th><th>Use Case</th></tr></thead>
+          <tbody>
+            <tr><td><code>FlatGeometry</code></td><td class="tabular"><code>0.995</code></td><td class="tabular"><code>0.05%</code></td><td>Solid fills, borders, rounded rects</td></tr>
+            <tr><td><code>Text</code></td><td class="tabular"><code>0.97</code></td><td>—</td><td>Glyph rasterization &amp; anti-aliasing</td></tr>
+            <tr><td><code>BlurOrGradient</code></td><td class="tabular"><code>0.98</code></td><td>—</td><td>Gradients, shadows, Gaussian blurs</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="glass section" id="examples">
+      <h2>Repository Examples</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3><code>examples/taskmgr_pilot.rs</code></h3>
+          <p>A <code>1040×660</code> Task Manager UI with dark/light <code>oklch()</code> themes, sparkline bars, 1,000 virtualized rows (<code>VirtualRows</code> + <code>virtual_slice</code>), and an absolute-positioned context menu overlay.</p>
+          <div class="code-wrap"><pre><code>cargo run --example taskmgr_pilot -- --headless-out taskmgr.png</code></pre></div>
+        </div>
+        <div class="card">
+          <h3><code>examples/updater_pilot.rs</code></h3>
+          <p>An <code>880×620</code> System Updates UI featuring gradient header card, progress bar, filter menu, update history rows, and scrollable activity log styled with <code>ThemeSheet::utility</code>.</p>
+          <div class="code-wrap"><pre><code>cargo run --example updater_pilot -- --headless-out updater.png</code></pre></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="pager">
+      <a href="rendering-gpu.html">← Layout, GPU &amp; Shell</a>
+      <a href="api-reference.html">API &amp; Coverage Map →</a>
+    </div>
+
+    <footer class="footer">
+      <span>rsswind · Subcrates &amp; Examples</span>
+      <a href="api-reference.html">Next: API &amp; Coverage Map →</a>
+    </footer>
+  </main>
+
+  <nav class="toc" aria-label="On this page">
+    <div class="nav-label">On this page</div>
+    <div class="toc-list">
+      <a class="toc-link" href="#rsswind-macros">rsswind-macros</a>
+      <a class="toc-link" href="#rsswind-media">rsswind-media</a>
+      <a class="toc-link" href="#rsswind-testkit">rsswind-testkit</a>
+      <a class="toc-link" href="#examples">Examples</a>
+    </div>
+  </nav>
+</div>
+
+<dialog class="search-dialog" data-search-dialog aria-label="Search documentation">
+  <input class="search-input" type="search" data-search-input placeholder="Search modules, APIs, features, macros…" autocomplete="off">
+  <div class="search-results" data-search-results></div>
+</dialog>
+</body>
+</html>

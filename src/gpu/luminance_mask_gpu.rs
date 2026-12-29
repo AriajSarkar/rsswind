@@ -41,6 +41,7 @@ pub(crate) struct LuminanceMaskPass {
     pub(super) dst_view: wgpu::TextureView,
     width: u16,
     height: u16,
+    pub(super) last_used: u64,
 }
 
 impl LuminanceMaskPass {
@@ -49,6 +50,7 @@ impl LuminanceMaskPass {
         width: u16,
         height: u16,
         format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rsswind-luma-mask-wgsl"),
@@ -83,7 +85,7 @@ impl LuminanceMaskPass {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         let src_view = make_scratch_view(device, "rsswind-luma-mask-src", width, height, format);
         let dst_view = make_scratch_view(device, "rsswind-luma-mask-dst", width, height, format);
@@ -94,7 +96,13 @@ impl LuminanceMaskPass {
             dst_view,
             width,
             height,
+            last_used: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn scratch_bytes(&self) -> usize {
+        usize::from(self.width) * usize::from(self.height) * 8
     }
 
     pub(super) fn run(&self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder) {

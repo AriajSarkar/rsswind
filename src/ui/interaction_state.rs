@@ -1,10 +1,14 @@
 //! Transient pointer-drag, scrollbar hover, smooth-scroll, text selection, and resize state.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::ir::{NodeId, ResizeMode};
 use crate::paint::ScrollbarAxis;
+
+use super::context_menu::ContextMenuState;
+use super::overlays::{ToastQueue, TooltipState};
 
 /// Active scrollbar thumb drag capture state.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,7 +35,17 @@ pub(super) struct ResizeDrag {
     pub(super) mode: ResizeMode,
 }
 
-/// Groups interactive pointer/scroll/selection state so [`super::AppState`] stays compact.
+/// Active internal drag-and-drop operation initiated from a `.draggable(...)` node.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct InternalDrag {
+    pub(super) source_id: NodeId,
+    pub(super) payload: String,
+    pub(super) start_pos: [f32; 2],
+    pub(super) started: bool,
+    pub(super) over_target: Option<NodeId>,
+}
+
+/// Groups interactive pointer/scroll/selection/overlay state so [`super::AppState`] stays compact.
 #[derive(Debug, Default)]
 pub(super) struct InteractionState {
     pub(super) hovered_scrollbar: Option<(NodeId, ScrollbarAxis)>,
@@ -43,6 +57,13 @@ pub(super) struct InteractionState {
     pub(super) input_scroll: HashMap<NodeId, [f32; 2]>,
     pub(super) smooth_scroll_targets: HashMap<NodeId, [f32; 2]>,
     pub(super) click_streak: Option<(NodeId, Instant, u8)>,
+    pub(super) last_pointer: [f32; 2],
+    pub(super) context_menu: ContextMenuState,
+    pub(super) tooltip: TooltipState,
+    pub(super) toasts: ToastQueue,
+    pub(super) active_drag: Option<InternalDrag>,
+    pub(super) hovered_files: Vec<PathBuf>,
+    pub(super) forced_colors: bool,
     #[cfg(any(feature = "media-svg", feature = "media-raster"))]
     pub(super) media_cache: super::runtime_media::MediaCache,
 }
@@ -70,6 +91,12 @@ impl InteractionState {
         }
         if self.active_resize_drag.is_some_and(|d| !live(d.node_id)) {
             self.active_resize_drag = None;
+        }
+        if self.tooltip.target.is_some_and(|id| !live(id)) {
+            let _ = self.tooltip.dismiss();
+        }
+        if self.active_drag.as_ref().is_some_and(|d| !live(d.source_id)) {
+            self.active_drag = None;
         }
         self.resize_overrides
             .retain(|id, _| super::query::find_node(root, *id).is_some());

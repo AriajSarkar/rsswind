@@ -156,7 +156,14 @@ fn inset(r: Rect, e: EdgeSizes) -> Rect {
 }
 
 #[cfg(feature = "media-raster")]
+fn rect_key(r: Rect) -> (u32, u32, u32, u32) {
+    (r.x.to_bits(), r.y.to_bits(), r.width.to_bits(), r.height.to_bits())
+}
+
+#[cfg(feature = "media-raster")]
 pub(super) fn inject_background_images(app: &mut super::runtime::AppState, dl: &mut DisplayList) {
+    let mut insertions: Vec<(usize, DrawCommand)> = Vec::new();
+    let mut rect_positions: Option<std::collections::HashMap<(u32, u32, u32, u32), usize>> = None;
     for idx in 0..app.resolved.len() {
         let Some(url) = app.resolved[idx].style.bg_image_url.clone() else {
             continue;
@@ -164,27 +171,63 @@ pub(super) fn inject_background_images(app: &mut super::runtime::AppState, dl: &
         let Some(image) = app.interaction.media_cache.resolve_bg_url(&url) else {
             continue;
         };
+        let positions = rect_positions.get_or_insert_with(|| {
+            let mut map = std::collections::HashMap::with_capacity(dl.commands.len());
+            for (cmd_idx, c) in dl.commands.iter().enumerate() {
+                if let DrawCommand::FillRect {
+                    rect,
+                    ..
+                } = c
+                {
+                    map.entry(rect_key(*rect)).or_insert(cmd_idx + 1);
+                }
+            }
+            map
+        });
         let rn = &app.resolved[idx];
         let origin_rect = bg_origin_rect(rn.bounds, &rn.style);
-        let cmd = DrawCommand::BackgroundImage {
-            rect: rn.bounds,
-            radii: rn.style.radii,
-            origin_rect,
-            image,
-            size: rn.style.bg_size,
-            position: rn.style.bg_position,
-            repeat: rn.style.bg_repeat,
-            attachment: rn.style.bg_attachment,
-            blend_mode: rn.style.bg_blend_mode,
-            clip: rn.clip_rect.or(Some(rn.bounds)),
-        };
-        let pos = dl
-            .commands
-            .iter()
-            .position(|c| matches!(c, DrawCommand::FillRect { rect, .. } if *rect == rn.bounds))
-            .map_or(dl.commands.len(), |i| i + 1);
-        dl.commands.insert(pos, cmd);
+        let pos = positions.get(&rect_key(rn.bounds)).copied().unwrap_or(dl.commands.len());
+        insertions.push((
+            pos,
+            DrawCommand::BackgroundImage {
+                rect: rn.bounds,
+                radii: rn.style.radii,
+                origin_rect,
+                image,
+                size: rn.style.bg_size,
+                position: rn.style.bg_position,
+                repeat: rn.style.bg_repeat,
+                attachment: rn.style.bg_attachment,
+                blend_mode: rn.style.bg_blend_mode,
+                clip: rn.clip_rect.or(Some(rn.bounds)),
+            },
+        ));
     }
+    if insertions.is_empty() {
+        return;
+    }
+    insertions.sort_by_key(|(pos, _)| *pos);
+    let old = std::mem::take(&mut dl.commands);
+    let mut rebuilt = Vec::with_capacity(old.len() + insertions.len());
+    let mut iter = old.into_iter().enumerate();
+    let mut pending_next = iter.next();
+    for (pos, cmd) in insertions {
+        while let Some((idx, item)) = pending_next.take() {
+            if idx < pos {
+                rebuilt.push(item);
+                pending_next = iter.next();
+            } else {
+                pending_next = Some((idx, item));
+                break;
+            }
+        }
+        rebuilt.push(cmd);
+    }
+    if let Some((_, item)) = pending_next {
+        rebuilt.push(item);
+    }
+    rebuilt.extend(iter.map(|(_, item)| item));
+    dl.commands = rebuilt;
 }
 
 #[cfg(not(feature = "media-raster"))]

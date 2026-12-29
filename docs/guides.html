@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recipes &amp; Guides — rsswind</title>
+  <meta name="description" content="Copy-pasteable rsswind recipes for dynamic updates, theme switching, custom fonts and icons, hybrid GPU setup, virtualized grids with overlays, debugging, and runtime limits.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/layout.css">
+  <link rel="stylesheet" href="assets/components.css">
+  <link rel="stylesheet" href="assets/dynamic.css">
+  <script src="assets/search-index.js" defer></script>
+  <script src="assets/site.js" defer></script>
+  <script src="assets/dynamic.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-left">
+    <button class="icon-btn menu-btn" type="button" data-menu-toggle aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14c2-4 5-5 8-2s6 2 8-2"/><path d="M4 18c2-4 5-5 8-2s6 2 8-2" opacity=".65"/></svg></span>
+      <span>rsswind</span>
+    </a>
+    <select class="version-select tabular" data-version-select aria-label="Documentation version"><option value="">Latest</option></select>
+  </div>
+  <div class="topbar-right">
+    <button class="search-btn" type="button" data-search-open aria-label="Search documentation">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Search docs</span><kbd>Ctrl K</kbd>
+    </button>
+    <button class="icon-btn" type="button" data-theme-toggle aria-label="Theme: system" title="Cycle theme: System / Light / Dark">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l1.41 1.41"/></svg>
+    </button>
+    <a class="icon-btn" href="https://github.com/AriajSarkar/rsswind" aria-label="GitHub repository">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.5 9.5 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+    </a>
+  </div>
+</header>
+<div class="drawer-backdrop" data-drawer-backdrop></div>
+
+<div class="shell">
+  <aside class="sidebar" id="sidebar" data-sidebar aria-label="Documentation">
+    <div class="nav-group"><div class="nav-label">Start</div>
+      <a class="nav-link" href="index.html">Overview</a>
+      <a class="nav-link" href="getting-started.html">Getting Started</a>
+      <a class="nav-link" href="guides.html" aria-current="page">Recipes &amp; Guides</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Core Engine</div>
+      <a class="nav-link" href="styling.html">Styling &amp; ThemeSheet</a>
+      <a class="nav-link" href="utilities.html">Supported Utilities</a>
+      <a class="nav-link" href="css-support.html">CSS Properties &amp; At-Rules</a>
+      <a class="nav-link" href="ui-runtime.html">UI Runtime &amp; Widgets</a>
+      <a class="nav-link" href="rendering-gpu.html">Layout, GPU &amp; Shell</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Ecosystem</div>
+      <a class="nav-link" href="subcrates.html">Subcrates &amp; Examples</a>
+      <a class="nav-link" href="api-reference.html">API &amp; Coverage Map</a>
+      <a class="nav-link" href="llms.txt">LLM Index</a>
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    <section class="glass page-header reveal">
+      <span class="eyebrow">Start · Practical Patterns</span>
+      <h1>Recipes &amp; Guides</h1>
+      <p>Task-focused snippets for updating trees without losing focus, switching themes in <code>O(overrides)</code>, loading custom fonts and SVGs, configuring hybrid GPUs, combining virtual grids with overlays, inspecting frame timings, and checking every built-in limit.</p>
+    </section>
+
+    <section class="glass section reveal delay-1" id="dynamic-updates">
+      <h2>Dynamic UI Updates &amp; State</h2>
+      <p>Use <code>AppState::set_root</code> to replace the node tree while keeping explicit IDs, focus, input caret position, and scroll offsets intact (animations and input history reset only for removed or reset IDs). Use <code>set_stylesheet</code> to hot-swap CSS without losing interaction state; newly introduced utility classes compile incrementally via <code>expand_class_delta</code> without cloning the base stylesheet.</p>
+      <div class="code-wrap">
+        <div class="code-head"><span>rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> rsswind::css::expand_class_delta;
+<span class="k">use</span> rsswind::prelude::*;
+
+<span class="k">fn</span> <span class="f">update_ui</span>(app: &amp;<span class="k">mut</span> <span class="t">AppState</span>, count: <span class="t">usize</span>, next_sheet: <span class="t">Stylesheet</span>) {
+    <span class="k">let</span> next_root = <span class="f">div</span>(<span class="s">"flex flex-col gap-2 p-4"</span>)
+        .<span class="f">id</span>(<span class="s">"panel"</span>)
+        .<span class="f">child</span>(<span class="f">input</span>(<span class="s">"h-8 px-2 rounded-md"</span>).<span class="f">id</span>(<span class="s">"search"</span>))
+        .<span class="f">child</span>(<span class="f">text</span>(<span class="m">format!</span>(<span class="s">"{count} items"</span>), <span class="s">"text-sm tabular-nums"</span>));
+    app.<span class="f">set_root</span>(next_root);         <span class="c">// keeps focus, caret, and scroll offsets</span>
+    app.<span class="f">set_stylesheet</span>(next_sheet);  <span class="c">// keeps focus, scroll, and pseudo-states</span>
+
+    <span class="k">let</span> delta = <span class="f">expand_class_delta</span>(&amp;[<span class="s">"bg-emerald-600"</span>]);
+    <span class="m">assert!</span>(delta.unexpanded.is_empty());
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="glass section" id="theme-switching">
+      <h2>Light / Dark Theme Switching</h2>
+      <p>Toggle <code>dark:</code> utilities and <code>prefers-color-scheme</code> queries via <code>MediaEnv::prefers_dark</code> or <code>app.set_prefers_dark(dark)</code>. For custom brand palettes, update tokens in place with <code>ThemeSheet::override_tokens</code> and <code>apply_token_overrides</code> to avoid rebuilding cascade rules.</p>
+      <div class="code-wrap">
+        <div class="code-head"><span>rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> rsswind::css::{<span class="t">RuleIndex</span>, <span class="t">ThemeSheet</span>};
+<span class="k">use</span> rsswind::prelude::*;
+
+<span class="k">fn</span> <span class="f">switch_theme</span>(app: &amp;<span class="k">mut</span> <span class="t">AppState</span>, dark: <span class="t">bool</span>) {
+    app.<span class="f">set_prefers_dark</span>(dark); <span class="c">// updates MediaEnv and invalidates styles only on change</span>
+
+    <span class="k">let mut</span> sheet = app.<span class="f">stylesheet</span>().<span class="f">clone</span>();
+    <span class="k">let mut</span> index = <span class="t">RuleIndex</span>::<span class="f">from_stylesheet</span>(&amp;sheet);
+    <span class="k">let</span> accent = <span class="k">if</span> dark { <span class="s">"oklch(0.72 0.17 250)"</span> } <span class="k">else</span> { <span class="s">"oklch(0.55 0.21 255)"</span> };
+    <span class="t">ThemeSheet</span>::<span class="f">new</span>()
+        .<span class="f">override_tokens</span>([(<span class="s">"--color-accent"</span>, accent)])
+        .<span class="f">apply_token_overrides</span>(&amp;<span class="k">mut</span> sheet, &amp;<span class="k">mut</span> index);
+    app.<span class="f">set_stylesheet</span>(sheet);
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="glass section" id="fonts-icons">
+      <h2>Custom Fonts &amp; Icons</h2>
+      <p><code>rsswind</code> ships no proprietary fonts in git. Register open-source TTF/OTF bytes at runtime through <code>AppState::register_font_bytes</code> (or <code>GpuRenderer::register_font_bytes</code> for direct GPU rendering), place icon glyphs with <code>rsswind::tw::icon</code>, and embed inline vector markup with <code>rsswind::ui::svg</code> (requires <code>media-svg</code>).</p>
+      <div class="code-wrap">
+        <div class="code-head"><span>rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> rsswind::prelude::*;
+<span class="k">use</span> rsswind::tw::icon;
+<span class="k">use</span> rsswind::ui::svg;
+
+<span class="k">fn</span> <span class="f">register_and_build</span>(app: &amp;<span class="k">mut</span> <span class="t">AppState</span>, font_bytes: <span class="t">Vec</span>&lt;<span class="t">u8</span>&gt;) -&gt; <span class="t">Node</span> {
+    app.<span class="f">register_font_bytes</span>(font_bytes);
+    <span class="f">div</span>(<span class="s">"flex items-center gap-2"</span>)
+        .<span class="f">child</span>(<span class="f">icon</span>(<span class="s">"\u{eb7c}"</span>, <span class="s">"text-base font-['AppIcons']"</span>))
+        .<span class="f">child</span>(<span class="f">svg</span>(<span class="s">r#"&lt;svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"&gt;&lt;circle cx="12" cy="12" r="8" fill="currentColor"/&gt;&lt;/svg&gt;"#</span>).<span class="f">class</span>(<span class="s">"w-5 h-5"</span>))
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="glass section" id="hybrid-gpu">
+      <h2>Laptop Hybrid GPU Setup</h2>
+      <p>Call <code>GpuBackendPreference::from_env()</code> to honor <code>RSSWIND_GPU</code> without hardcoding hardware choices. Defaulting to <code>LowPower</code> keeps desktop UI work on the integrated GPU; <code>auto</code> inspects Linux PCI runtime status before selecting a discrete GPU so a sleeping adapter is not woken.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th><code>RSSWIND_GPU</code> value</th><th>Resolved Preference</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td><code>integrated</code> / <code>low</code> (default)</td><td><code>GpuPowerPreference::LowPower</code></td><td>Prefers integrated GPU for low power and shared RAM</td></tr>
+            <tr><td><code>discrete</code> / <code>high</code></td><td><code>GpuPowerPreference::HighPerformance</code></td><td>Requests discrete adapter explicitly</td></tr>
+            <tr><td><code>auto</code></td><td><code>GpuPowerPreference::Auto</code></td><td>Checks Linux PCI runtime status before waking a sleeping dGPU</td></tr>
+            <tr><td><code>software</code> / <code>cpu</code></td><td><code>GpuBackend::CpuFallback</code></td><td>Sets <code>allow_cpu_fallback(true)</code> for headless or software rendering</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="code-wrap">
+        <div class="code-head"><span>rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> rsswind::gpu::<span class="t">GpuBackendPreference</span>;
+
+<span class="k">let</span> pref = <span class="t">GpuBackendPreference</span>::<span class="f">from_env</span>();</code></pre>
+      </div>
+    </section>
+
+    <section class="glass section" id="grid-menu-toast">
+      <h2>Virtualized Grid + Context Menu + Toast</h2>
+      <p>Combine <code>VirtualRows</code>, <code>DataGridState</code>, <code>sync_grid_scroll</code>, <code>open_context_menu</code>, and <code>push_toast</code> to drive large tables with keyboard navigation and viewport-clamped overlays.</p>
+      <div class="code-wrap">
+        <div class="code-head"><span>rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> std::time::<span class="t">Duration</span>;
+<span class="k">use</span> rsswind::prelude::*;
+<span class="k">use</span> rsswind::ui::{<span class="t">ContextMenuItem</span>, <span class="t">DataGridState</span>, <span class="t">KeyCode</span>, <span class="t">KeyEvent</span>, <span class="t">ToastKind</span>};
+
+<span class="k">fn</span> <span class="f">wire_grid</span>(app: &amp;<span class="k">mut</span> <span class="t">AppState</span>, list_id: <span class="t">NodeId</span>, grid: &amp;<span class="k">mut</span> <span class="t">DataGridState</span>) {
+    <span class="k">let</span> _spec = <span class="t">VirtualRows</span>::<span class="f">new</span>(<span class="n">10_000</span>, <span class="n">28.0</span>, <span class="n">340.0</span>).<span class="f">overscan</span>(<span class="n">2</span>);
+    <span class="k">if</span> grid.<span class="f">handle_key</span>(&amp;<span class="t">KeyEvent</span>::<span class="f">press</span>(<span class="t">KeyCode</span>::ArrowDown)).<span class="f">is_some</span>() {
+        <span class="k">let</span> _next_y = app.<span class="f">sync_grid_scroll</span>(list_id, grid);
+    }
+    app.<span class="f">open_context_menu</span>(<span class="n">120.0</span>, <span class="n">96.0</span>, <span class="m">vec!</span>[
+        <span class="t">ContextMenuItem</span>::<span class="f">new</span>(<span class="t">NodeId</span>(<span class="n">1</span>), <span class="s">"Copy Row"</span>).<span class="f">shortcut</span>(<span class="s">"Ctrl+C"</span>),
+    ]);
+    <span class="k">let</span> _toast_id = app.<span class="f">push_toast</span>(
+        <span class="s">"Copied"</span>,
+        <span class="t">Some</span>(<span class="s">"Row sent to clipboard"</span>.into()),
+        <span class="t">ToastKind</span>::Success,
+        <span class="t">Some</span>(<span class="t">Duration</span>::<span class="f">from_secs</span>(<span class="n">3</span>)),
+    );
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="glass section" id="debugging">
+      <h2>Debugging &amp; Profiling</h2>
+      <p>Inspect unrecognized utility tokens, CSS diagnostics, per-phase frame timings, and cache occupancy straight from <code>AppState</code>. Pair with <code>CssReloader</code> for debounced live style updates that keep the last valid stylesheet active on parse errors.</p>
+      <div class="code-wrap">
+        <div class="code-head"><span>rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> std::time::{<span class="t">Duration</span>, <span class="t">Instant</span>};
+<span class="k">use</span> rsswind::dx::<span class="t">CssReloader</span>;
+<span class="k">use</span> rsswind::prelude::*;
+
+<span class="k">fn</span> <span class="f">diagnose</span>(app: &amp;<span class="k">mut</span> <span class="t">AppState</span>, reloader: &amp;<span class="k">mut</span> <span class="t">CssReloader</span>, updated_css: &amp;<span class="t">str</span>) -&gt; <span class="t">Result</span>&lt;()&gt; {
+    <span class="k">let</span> _missing = app.<span class="f">unexpanded_classes</span>();
+    <span class="k">let</span> _diags = app.<span class="f">diagnostics</span>();
+    <span class="k">let</span> stats = app.<span class="f">last_frame_stats</span>();
+    <span class="k">let</span> (_entries, _bytes) = app.<span class="f">style_cache_stats</span>();
+    <span class="k">let</span> _inline = app.<span class="f">inline_cache_len</span>();
+    <span class="k">let</span> _ = (stats.css_ms, stats.layout_ms, stats.dl_ms);
+
+    reloader.<span class="f">queue_change</span>(<span class="t">Instant</span>::<span class="f">now</span>());
+    <span class="k">let</span> _diff = reloader.<span class="f">apply_if_ready</span>(<span class="t">Instant</span>::<span class="f">now</span>() + <span class="t">Duration</span>::<span class="f">from_millis</span>(<span class="n">150</span>), updated_css, app)?;
+    <span class="t">Ok</span>(())
+}</code></pre>
+      </div>
+    </section>
+
+    <section class="glass section" id="limits">
+      <h2>Environment Variables &amp; Limits Reference</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Module / Crate</th><th>Value / Default</th><th>Purpose</th></tr></thead>
+          <tbody>
+            <tr><td><code>RSSWIND_GPU</code></td><td><code>gpu::preference</code></td><td><code>integrated</code> (default)</td><td>Selects <code>integrated|low|discrete|high|auto|software|cpu</code></td></tr>
+            <tr><td><code>MAX_DIMENSION</code></td><td><code>rsswind-media</code></td><td class="tabular"><code>4096</code></td><td>Maximum image or SVG width/height (px)</td></tr>
+            <tr><td><code>MAX_PIXELS</code></td><td><code>rsswind-media</code></td><td class="tabular"><code>16_777_216</code></td><td>Total decoded media pixel cap (<code>4096 × 4096</code>)</td></tr>
+            <tr><td><code>MAX_SVG_BYTES</code></td><td><code>rsswind-media</code></td><td class="tabular"><code>4 MiB</code></td><td>Maximum inline or file SVG payload</td></tr>
+            <tr><td><code>MAX_IMAGE_BYTES</code></td><td><code>rsswind-media</code></td><td class="tabular"><code>32 MiB</code></td><td>Maximum raster input payload</td></tr>
+            <tr><td><code>MAX_INTERNED_ATOMS</code></td><td><code>css::intern</code></td><td class="tabular"><code>16_384</code></td><td>Atom limit per <code>CssInterner</code></td></tr>
+            <tr><td><code>MAX_INTERNED_BYTES</code></td><td><code>css::intern</code></td><td class="tabular"><code>512 KiB</code></td><td>Byte payload limit per <code>CssInterner</code></td></tr>
+            <tr><td><code>MAX_THEME_OVERRIDES</code></td><td><code>css::theme_sheet_dx</code></td><td class="tabular"><code>2_048</code></td><td>Token override count cap</td></tr>
+            <tr><td><code>MAX_THEME_OVERRIDE_BYTES</code></td><td><code>css::theme_sheet_dx</code></td><td class="tabular"><code>128 KiB</code></td><td>Token override total byte cap</td></tr>
+            <tr><td><code>MAX_SOURCE_SCAN_FILES</code></td><td><code>css::theme_sheet_dx</code></td><td class="tabular"><code>512</code></td><td>Maximum files scanned by <code>ThemeSheet::source_dir</code></td></tr>
+            <tr><td><code>MAX_SOURCE_FILE_BYTES</code></td><td><code>css::theme_sheet_dx</code></td><td class="tabular"><code>1 MiB</code></td><td>Maximum bytes read per scanned source file</td></tr>
+            <tr><td><code>MAX_SHAPE_CACHE_ENTRIES</code></td><td><code>layout::shared_text_cache</code></td><td class="tabular"><code>2_048</code></td><td>Maximum entries in <code>SharedTextCache</code></td></tr>
+            <tr><td><code>MAX_SHAPE_CACHE_BYTES</code></td><td><code>layout::shared_text_cache</code></td><td class="tabular"><code>4 MiB</code></td><td>Maximum retained bytes in <code>SharedTextCache</code></td></tr>
+            <tr><td><code>MAX_SINGLE_TEXT_BYTES</code></td><td><code>layout::shared_text_cache</code></td><td class="tabular"><code>256 KiB</code></td><td>Skip caching strings larger than this cap</td></tr>
+            <tr><td><code>MAX_ACTIVE_LAYOUT_ENTRIES</code></td><td><code>layout::shared_text_cache</code></td><td class="tabular"><code>16</code></td><td>Live <code>parley::Layout</code> cache cap for caret hit-testing</td></tr>
+            <tr><td><code>MAX_FRAME_PIXELS</code></td><td><code>paint::scene</code></td><td class="tabular"><code>33_554_432</code></td><td>Max CPU framebuffer pixels (<code>8192 × 4096</code>, 128 MiB RGBA8)</td></tr>
+            <tr><td><code>MAX_LAYER_BUDGET_BYTES</code></td><td><code>paint::scene</code></td><td class="tabular"><code>256 MiB</code></td><td>Cumulative RGBA8 budget across root + offscreen layers</td></tr>
+            <tr><td><code>MAX_LAYER_DEPTH</code></td><td><code>paint::scene</code></td><td class="tabular"><code>32</code></td><td>Maximum nested <code>BeginLayer</code> depth</td></tr>
+            <tr><td><code>MAX_STYLE_CACHE_ENTRIES</code></td><td><code>ui::runtime_cache</code></td><td class="tabular"><code>2_048</code></td><td>Unique entries in <code>StyleCache</code></td></tr>
+            <tr><td><code>MAX_STYLE_CACHE_BYTES</code></td><td><code>ui::runtime_cache</code></td><td class="tabular"><code>4 MiB</code></td><td>Estimated byte cap for <code>StyleCache</code></td></tr>
+            <tr><td><code>MAX_INLINE_CACHE_ENTRIES</code></td><td><code>ui::runtime_cache</code></td><td class="tabular"><code>512</code></td><td>Unique entries in inline declaration cache</td></tr>
+            <tr><td><code>MAX_INLINE_CACHE_BYTES</code></td><td><code>ui::runtime_cache</code></td><td class="tabular"><code>256 KiB</code></td><td>Estimated byte cap for inline declaration cache</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="pager">
+      <a href="getting-started.html">← Getting Started</a>
+      <a href="styling.html">Styling &amp; ThemeSheet →</a>
+    </div>
+
+    <footer class="footer">
+      <span>rsswind · Recipes &amp; Guides</span>
+      <a href="api-reference.html">API &amp; Coverage Map</a>
+    </footer>
+  </main>
+
+  <nav class="toc" aria-label="On this page">
+    <div class="nav-label">On this page</div>
+    <div class="toc-list">
+      <a class="toc-link" href="#dynamic-updates">Dynamic Updates</a>
+      <a class="toc-link" href="#theme-switching">Theme Switching</a>
+      <a class="toc-link" href="#fonts-icons">Fonts &amp; Icons</a>
+      <a class="toc-link" href="#hybrid-gpu">Hybrid GPU Setup</a>
+      <a class="toc-link" href="#grid-menu-toast">Grid, Menu &amp; Toast</a>
+      <a class="toc-link" href="#debugging">Debugging &amp; Profiling</a>
+      <a class="toc-link" href="#limits">Limits Reference</a>
+    </div>
+  </nav>
+</div>
+
+<dialog class="search-dialog" data-search-dialog aria-label="Search documentation">
+  <input class="search-input" type="search" data-search-input placeholder="Search modules, APIs, features, macros…" autocomplete="off">
+  <div class="search-results" data-search-results></div>
+</dialog>
+</body>
+</html>

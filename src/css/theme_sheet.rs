@@ -13,10 +13,11 @@ use super::{Stylesheet, parse_stylesheet};
 /// Pure-Rust replacement for a Vite global stylesheet (`@theme`, `@layer`, `@utility`).
 #[derive(Debug, Clone, Default)]
 pub struct ThemeSheet {
-    tokens: Vec<(String, String)>,
+    pub(super) tokens: Vec<(String, String)>,
     custom_variants: Vec<(String, String)>,
     base_rules: Vec<(String, String)>,
     utilities: Vec<(String, String)>,
+    pub(super) safelisted: Vec<String>,
     raw_blocks: Vec<String>,
 }
 
@@ -119,7 +120,13 @@ impl ThemeSheet {
             }
             out.push_str("}\n");
         }
-        let expanded = expand_individual_classes(classes);
+        let mut merged_refs: Vec<&str> = self.safelisted.iter().map(String::as_str).collect();
+        for &c in classes {
+            if !merged_refs.contains(&c) {
+                merged_refs.push(c);
+            }
+        }
+        let expanded = expand_individual_classes(&merged_refs);
         if !expanded.is_empty() {
             out.push_str("@layer utilities {\n");
             out.push_str(&expanded);

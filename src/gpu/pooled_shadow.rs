@@ -1,16 +1,15 @@
 //! Pooled linear-light shadow & LCD subpixel text dispatch helpers.
 
+use vello_gpu::Scene;
 use vello_gpu::kurbo::Affine;
-use vello_gpu::{Scene, TextureBindings};
 
-use super::display_list_gpu_backdrop_pass::{BACKDROP_TEXTURE_ID, flush_chunk_to, gpu_err};
+use super::display_list_gpu_backdrop_pass::flush_chunk_to;
 use super::display_list_gpu_helpers::{is_wgsl_blend_mode, rounded_path, to_alpha_color};
 use super::display_list_gpu_text::{
     emit_cached_glyph_runs, encode_text_run, text_offsets, with_clip,
 };
-use super::pooled_composite::{CompTarget, composite_pooled_target};
-use super::pooled_layer::run_outer_linear_blur;
 use super::pooled_pass::PassCtx;
+use super::pooled_wrap::blur_slot_and_composite;
 use super::renderer::GpuRenderer;
 use crate::error::Result;
 use crate::ir::{
@@ -31,6 +30,35 @@ pub(super) fn has_blurred_shadow(shadows: &[DropShadow]) -> bool {
     shadows.iter().any(|d| d.color.a > 0.0 && d.blur > 0.05)
 }
 
+fn begin_extra_pool(cmd: &DrawCommand) -> bool {
+    let DrawCommand::BeginLayer {
+        mask,
+        mask_mode,
+        mask_size,
+        mask_position,
+        mask_repeat,
+        mask_composite,
+        blend_mode,
+        drop_shadows,
+        transform,
+        ..
+    } = cmd
+    else {
+        return false;
+    };
+    is_wgsl_blend_mode(*blend_mode)
+        || has_blurred_shadow(drop_shadows)
+        || is_luma_grad(mask, *mask_mode)
+        || super::perspective_gpu::needs_perspective_warp(*transform)
+        || (!matches!(mask, MaskSpec::None)
+            && super::mask_geom_gpu::mask_geom_is_non_default(
+                *mask_size,
+                *mask_position,
+                *mask_repeat,
+                *mask_composite,
+            ))
+}
+
 pub(super) fn needs_pooled_pass(commands: &[DrawCommand]) -> bool {
     commands.iter().any(|cmd| match cmd {
         DrawCommand::BackdropBlur {
@@ -46,18 +74,12 @@ pub(super) fn needs_pooled_pass(commands: &[DrawCommand]) -> bool {
         DrawCommand::BeginLayer {
             blur_radius,
             filters,
-            blend_mode,
-            mask,
-            mask_mode,
-            drop_shadows,
             ..
         } => {
             *blur_radius > 0.05
                 || filters.blur > 0.05
                 || filters.has_color_matrix()
-                || is_wgsl_blend_mode(*blend_mode)
-                || has_blurred_shadow(drop_shadows)
-                || is_luma_grad(mask, *mask_mode)
+                || begin_extra_pool(cmd)
         }
         DrawCommand::BoxShadow {
             radii,
@@ -81,6 +103,14 @@ pub(super) fn needs_pooled_pass(commands: &[DrawCommand]) -> bool {
                 && (*aa_mode == TextAaMode::LcdSubpixelOpaque
                     || style.shadows.iter().any(|s| s.color.a > 0.0 && s.blur > 0.05))
         }
+        DrawCommand::FillGradient {
+            blend_mode,
+            ..
+        }
+        | DrawCommand::BackgroundImage {
+            blend_mode,
+            ..
+        } => is_wgsl_blend_mode(*blend_mode),
         _ => false,
     })
 }
@@ -89,8 +119,8 @@ pub(super) fn layer_needs_pool(
     begin: &DrawCommand,
     blur_radius: f32,
     filters: &FilterOps,
-    mask: &MaskSpec,
-    mask_mode: MaskMode,
+    _mask: &MaskSpec,
+    _mask_mode: MaskMode,
     slice: &[DrawCommand],
 ) -> bool {
     let has_lcd = slice.iter().any(|c| {
@@ -110,19 +140,9 @@ pub(super) fn layer_needs_pool(
             clip_radii: None, transform, ..
         } if *opacity >= 0.999 && drop_shadows.is_empty() && transform.is_identity()
     );
-    let has_blur_ds = matches!(
-        begin,
-        DrawCommand::BeginLayer { drop_shadows, .. } if has_blurred_shadow(drop_shadows)
-    );
-    let has_wgsl_blend = matches!(
-        begin,
-        DrawCommand::BeginLayer { blend_mode, .. } if is_wgsl_blend_mode(*blend_mode)
-    );
     blur_radius > 0.05
         || filters.has_color_matrix()
-        || has_wgsl_blend
-        || has_blur_ds
-        || is_luma_grad(mask, mask_mode)
+        || begin_extra_pool(begin)
         || has_lcd
         || (has_bd && !is_clip_only)
 }
@@ -205,9 +225,9 @@ pub(super) fn render_linear_text_shadows(
             )) * Affine::scale(f64::from(inv));
         let sigma = sh.blur.max(0.0) * 0.5 * ctx.scale;
         let mut s = Scene::new(ctx.width, ctx.height);
-        if sigma > 0.05 {
-            s.set_transform(base);
-            s.set_paint(to_alpha_color(sh.color));
+        let draw_runs = |sc: &mut Scene, gpu: &mut GpuRenderer| {
+            sc.set_transform(base);
+            sc.set_paint(to_alpha_color(sh.color));
             if let Some(c) = gpu.text_cache.get_or_shape(
                 &mut gpu.font_ctx,
                 &mut gpu.layout_ctx,
@@ -216,25 +236,15 @@ pub(super) fn render_linear_text_shadows(
                 bounds,
                 ctx.scale,
             ) {
-                emit_cached_glyph_runs(&mut s, &mut gpu.resources, &c.runs);
+                emit_cached_glyph_runs(sc, &mut gpu.resources, &c.runs);
             }
+        };
+        if sigma > 0.05 {
+            draw_runs(&mut s, gpu);
             blur_slot_and_composite(gpu, ctx, &s, parent_view, xf, eff_clip, sigma, depth)?;
         } else {
             s.set_transform(xf);
-            with_clip(&mut s, eff_clip, |ws| {
-                ws.set_transform(base);
-                ws.set_paint(to_alpha_color(sh.color));
-                if let Some(c) = gpu.text_cache.get_or_shape(
-                    &mut gpu.font_ctx,
-                    &mut gpu.layout_ctx,
-                    text,
-                    style,
-                    bounds,
-                    ctx.scale,
-                ) {
-                    emit_cached_glyph_runs(ws, &mut gpu.resources, &c.runs);
-                }
-            });
+            with_clip(&mut s, eff_clip, |ws| draw_runs(ws, gpu));
             flush_chunk_to(gpu, &s, parent_view, Color::TRANSPARENT, false)?;
         }
     }
@@ -265,36 +275,4 @@ pub(super) fn render_linear_box_shadow(
     s.fill_path(&rounded_path(sr, radii));
     let sigma = shadow.blur.max(0.0) * 0.5 * ctx.scale;
     blur_slot_and_composite(gpu, ctx, &s, parent_view, xf, clip, sigma, depth)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn blur_slot_and_composite(
-    gpu: &mut GpuRenderer,
-    ctx: &PassCtx,
-    scene: &Scene,
-    parent_view: &wgpu::TextureView,
-    parent_xf: Affine,
-    clip_rect: Option<Rect>,
-    sigma_px: f32,
-    depth: usize,
-) -> Result<()> {
-    let (_, slot_view) = gpu
-        .backdrop
-        .as_mut()
-        .ok_or_else(|| gpu_err("backdrop scratch missing"))?
-        .rt_pool
-        .ensure_slot(&gpu.device, depth)
-        .ok_or_else(|| gpu_err("RT pool exhausted"))?;
-    flush_chunk_to(gpu, scene, &slot_view, Color::TRANSPARENT, true)?;
-    run_outer_linear_blur(gpu, ctx, &slot_view, sigma_px)?;
-    let mut bindings = TextureBindings::new();
-    bindings.insert(BACKDROP_TEXTURE_ID, slot_view);
-    let dst = CompTarget {
-        parent_view,
-        parent_xf,
-        clip_rect,
-        opacity: 1.0,
-        blend_mode: BlendMode::Normal,
-    };
-    composite_pooled_target(gpu, ctx, &dst, false, None, &bindings)
 }

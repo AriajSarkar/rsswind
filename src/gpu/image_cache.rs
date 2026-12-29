@@ -14,6 +14,7 @@ use crate::paint::resolve_object_fit_pos;
 
 pub(crate) const MAX_IMAGE_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_IMAGE_CACHE_ENTRIES: usize = 256;
+pub(crate) const IMAGE_IDLE_EVICT_FRAMES: u64 = 600;
 
 /// Cached GPU texture uploaded for an [`RgbaImage`] icon or bitmap.
 struct CachedTexture {
@@ -32,6 +33,7 @@ pub(crate) struct GpuImageCache {
     total_bytes: usize,
     evicted_since_reset: bool,
     entries: HashMap<usize, CachedTexture>,
+    premul_scratch: Vec<u8>,
 }
 
 impl GpuImageCache {
@@ -40,6 +42,30 @@ impl GpuImageCache {
         let evicted = self.evicted_since_reset;
         self.evicted_since_reset = false;
         evicted
+    }
+
+    /// Drops dead `Weak` owners and textures unused for at least `idle_frames` frames.
+    pub(crate) fn evict_idle(&mut self, frame_gen: u64, idle_frames: u64) {
+        let before = self.entries.len();
+        let mut freed = 0usize;
+        self.entries.retain(|_, v| {
+            let dead = v.owner.strong_count() == 0 && v.last_frame < frame_gen;
+            let stale = frame_gen.saturating_sub(v.last_frame) >= idle_frames;
+            if dead || stale {
+                freed = freed.saturating_add(v.bytes);
+                false
+            } else {
+                true
+            }
+        });
+        if self.entries.len() < before {
+            self.total_bytes = self.total_bytes.saturating_sub(freed);
+            self.evicted_since_reset = true;
+        }
+        if self.premul_scratch.capacity() > 64 * 1024 {
+            self.premul_scratch.clear();
+            self.premul_scratch.shrink_to_fit();
+        }
     }
 
     #[cfg(test)]
@@ -64,7 +90,7 @@ impl GpuImageCache {
             .ok()?
             .checked_mul(usize::try_from(image.height).ok()?)?
             .checked_mul(4)?;
-        if image.rgba.len() < expected {
+        if image.rgba.len() < expected || expected > MAX_IMAGE_CACHE_BYTES {
             return None;
         }
         let key = Arc::as_ptr(image) as usize;
@@ -79,8 +105,11 @@ impl GpuImageCache {
             return Some(existing.id);
         }
         self.evict_for_budget(expected, frame_gen);
+        if self.total_bytes.saturating_add(expected) > MAX_IMAGE_CACHE_BYTES {
+            return None;
+        }
 
-        let premul = premultiply_rgba(&image.rgba[..expected]);
+        premultiply_rgba_into(&image.rgba[..expected], &mut self.premul_scratch);
         let size = wgpu::Extent3d {
             width: image.width,
             height: image.height,
@@ -103,7 +132,7 @@ impl GpuImageCache {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            &premul,
+            &self.premul_scratch,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(image.width * 4),
@@ -169,15 +198,15 @@ impl GpuImageCache {
     }
 }
 
-fn premultiply_rgba(rgba: &[u8]) -> Vec<u8> {
-    let mut premul = Vec::with_capacity(rgba.len());
+fn premultiply_rgba_into(rgba: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(rgba.len());
     let (chunks, _) = rgba.as_chunks::<4>();
     for &[r, g, b, a] in chunks {
         let af = u16::from(a);
         let pm = |c: u8| -> u8 { u8::try_from((u16::from(c) * af + 127) / 255).unwrap_or(c) };
-        premul.extend_from_slice(&[pm(r), pm(g), pm(b), a]);
+        out.extend_from_slice(&[pm(r), pm(g), pm(b), a]);
     }
-    premul
 }
 
 #[allow(clippy::too_many_arguments)]

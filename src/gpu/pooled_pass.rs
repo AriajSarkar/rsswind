@@ -41,8 +41,15 @@ pub(super) fn render_slice_to(
     depth: usize,
 ) -> Result<()> {
     let mut scene = Scene::new(ctx.width, ctx.height);
-    let (mut clear, mut xf, mut is_first, mut idx) = (initial_clear, initial_xf, initial_first, 0);
+    let (mut clear, mut xf, mut is_first) = (initial_clear, initial_xf, initial_first);
     scene.set_transform(xf);
+    let mut idx = usize::from(super::display_list_gpu_effects::emit_clear_if_blended(
+        cmds,
+        &mut scene,
+        ctx.vp,
+        ctx.fallback_clear,
+        &mut clear,
+    ));
     let mut layer_stack: Vec<super::display_list_gpu_effects::LayerFrame> = Vec::new();
     while idx < cmds.len() {
         if let Some(next_idx) = try_pooled_cmd(
@@ -107,7 +114,7 @@ fn fold_clips(active_clips: &[Rect], clip: Option<Rect>) -> Option<Rect> {
     active_clips.iter().copied().fold(clip, |acc, n| Some(intersect_rect(acc, n)))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn try_pooled_cmd(
     gpu: &mut GpuRenderer,
     ctx: &PassCtx,
@@ -215,6 +222,59 @@ fn try_pooled_cmd(
             render_text_cmd_pooled(
                 gpu, ctx, dst_tex, dst_view, *bounds, text, style, *aa_mode, m, xf, depth,
             )?;
+            idx + 1
+        }
+        DrawCommand::FillGradient {
+            blend_mode,
+            clip,
+            ..
+        }
+        | DrawCommand::BackgroundImage {
+            blend_mode,
+            clip,
+            ..
+        } if clip_only
+            && depth < MAX_RT_POOL_DEPTH
+            && super::display_list_gpu_helpers::is_wgsl_blend_mode(*blend_mode) =>
+        {
+            flush_before_pooled(gpu, scene, dst_view, clear, is_first, &active_clips)?;
+            let mut stripped = cmds[idx].clone();
+            let bm = *blend_mode;
+            match &mut stripped {
+                DrawCommand::FillGradient {
+                    blend_mode,
+                    ..
+                }
+                | DrawCommand::BackgroundImage {
+                    blend_mode,
+                    ..
+                } => {
+                    *blend_mode = crate::ir::BlendMode::Normal;
+                }
+                _ => {}
+            }
+            let wrapped = [
+                DrawCommand::BeginLayer {
+                    opacity: 1.0,
+                    blur_radius: 0.0,
+                    filters: crate::ir::FilterOps::default(),
+                    blend_mode: bm,
+                    mask: crate::ir::MaskSpec::None,
+                    mask_mode: crate::ir::MaskMode::Alpha,
+                    mask_rect: ctx.vp,
+                    mask_size: crate::ir::BgSize::Auto,
+                    mask_position: [0.5, 0.5],
+                    mask_repeat: crate::ir::BgRepeat::NoRepeat,
+                    mask_composite: crate::ir::MaskComposite::Add,
+                    drop_shadows: Vec::new(),
+                    clip_rect: fold_clips(&active_clips, *clip),
+                    clip_radii: None,
+                    transform: crate::ir::Transform2D::IDENTITY,
+                },
+                stripped,
+                DrawCommand::EndLayer,
+            ];
+            render_pooled_layer(gpu, ctx, &wrapped, dst_view, xf, depth)?;
             idx + 1
         }
         _ => return Ok(None),

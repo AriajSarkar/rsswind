@@ -8,6 +8,7 @@ use vello_gpu::kurbo::Affine;
 use vello_gpu::peniko::{BlendMode, Compose, ImageQuality, ImageSampler, Mix};
 use vello_gpu::{Image, ImageSource, Resources, Scene, TextureBindings, TextureId, TextureRegion};
 
+use super::display_list_gpu_bg_tile::{TileSpec, draw_bg_tiles};
 use super::display_list_gpu_gradient::to_peniko_gradient;
 use super::display_list_gpu_helpers::{has_radius, rounded_path, to_alpha_color, to_kurbo_rect};
 use super::display_list_gpu_text::{emit_cached_glyph_runs, text_offsets, with_clip};
@@ -25,6 +26,7 @@ pub(super) fn encode_bg_image_cmd(
     scene: &mut Scene,
     cmd: &DrawCommand,
     scale: f32,
+    viewport: Rect,
     current_transform: Affine,
 ) {
     match cmd {
@@ -37,26 +39,36 @@ pub(super) fn encode_bg_image_cmd(
             position,
             repeat,
             attachment,
+            blend_mode,
             clip,
-            ..
-        } => encode_bg_image(
-            scene,
-            &gpu.device,
-            &gpu.queue,
-            &mut gpu.image_cache,
-            gpu.frame_gen,
-            &mut gpu.cached_bindings,
-            &mut gpu.bound_ids,
-            *rect,
-            *radii,
-            *origin_rect,
-            image,
-            *size,
-            *position,
-            *repeat,
-            *attachment,
-            *clip,
-        ),
+        } => {
+            let bm = super::display_list_gpu_helpers::to_peniko_blend(*blend_mode);
+            if bm.is_some() {
+                scene.push_layer(None, bm, None, None, None);
+            }
+            encode_bg_image(
+                scene,
+                &gpu.device,
+                &gpu.queue,
+                &mut gpu.image_cache,
+                gpu.frame_gen,
+                &mut gpu.cached_bindings,
+                &mut gpu.bound_ids,
+                *rect,
+                *radii,
+                *origin_rect,
+                viewport,
+                image,
+                *size,
+                *position,
+                *repeat,
+                *attachment,
+                *clip,
+            );
+            if bm.is_some() {
+                scene.pop_layer();
+            }
+        }
         DrawCommand::TextBgClip {
             rect,
             radii,
@@ -89,78 +101,6 @@ pub(super) fn encode_bg_image_cmd(
     }
 }
 
-struct TileSpec {
-    rect: Rect,
-    origin: [f32; 2],
-    size: [f32; 2],
-    scale: (f64, f64),
-    repeat: BgRepeat,
-}
-
-fn draw_bg_tiles(s: &mut Scene, spec: &TileSpec, img: &Image) {
-    let [ox, oy] = spec.origin;
-    let [tw, th] = spec.size;
-    let rect = spec.rect;
-    let x_rep = matches!(
-        spec.repeat,
-        BgRepeat::Repeat | BgRepeat::RepeatX | BgRepeat::Space | BgRepeat::Round
-    );
-    let y_rep = matches!(
-        spec.repeat,
-        BgRepeat::Repeat | BgRepeat::RepeatY | BgRepeat::Space | BgRepeat::Round
-    );
-    let start_x = if x_rep {
-        rect.x - (rect.x - ox).rem_euclid(tw)
-    } else {
-        ox
-    };
-    let start_y = if y_rep {
-        rect.y - (rect.y - oy).rem_euclid(th)
-    } else {
-        oy
-    };
-    let mut y = start_y;
-    for _ in 0..(if y_rep {
-        64
-    } else {
-        1
-    }) {
-        if y >= rect.y + rect.height {
-            break;
-        }
-        let mut x = start_x;
-        for _ in 0..(if x_rep {
-            64
-        } else {
-            1
-        }) {
-            if x >= rect.x + rect.width {
-                break;
-            }
-            s.set_paint(img.clone());
-            s.set_paint_transform(
-                Affine::translate((f64::from(x), f64::from(y)))
-                    * Affine::scale_non_uniform(spec.scale.0, spec.scale.1),
-            );
-            s.fill_rect(&to_kurbo_rect(Rect {
-                x,
-                y,
-                width: tw,
-                height: th,
-            }));
-            s.reset_paint_transform();
-            if !x_rep {
-                break;
-            }
-            x += tw;
-        }
-        if !y_rep {
-            break;
-        }
-        y += th;
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_bg_image(
     scene: &mut Scene,
@@ -173,6 +113,7 @@ pub(super) fn encode_bg_image(
     rect: Rect,
     radii: CornerRadii,
     origin_rect: Rect,
+    viewport: Rect,
     image: &Arc<RgbaImage>,
     size: BgSize,
     position: [f32; 2],
@@ -185,12 +126,7 @@ pub(super) fn encode_bg_image(
         return;
     };
     let ref_rect = match attachment {
-        BgAttachment::Fixed => Rect {
-            x: 0.0,
-            y: 0.0,
-            width: rect.x + rect.width,
-            height: rect.y + rect.height,
-        },
+        BgAttachment::Fixed => viewport,
         BgAttachment::Scroll | BgAttachment::Local => origin_rect,
     };
     #[allow(clippy::cast_precision_loss)]

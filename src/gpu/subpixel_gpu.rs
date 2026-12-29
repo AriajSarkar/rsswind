@@ -14,6 +14,7 @@ struct SubpixelUniform {
     rect: vec4<f32>,     // ox, oy, mw, mh (mask size)
     inv_a: vec4<f32>,    // inv_xf cols: a, b, c, d
     inv_t: vec4<f32>,    // inv_xf tx, ty, is_transformed, 0
+    bg_off: vec4<f32>,   // bg_ox, bg_oy, 0, 0 (copy_tex origin offset)
 };
 
 @group(0) @binding(0) var bg_tex: texture_2d<f32>;
@@ -35,7 +36,8 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 
 @fragment fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let dst_xy = vec2<i32>(i32(pos.x), i32(pos.y));
-    let bg = textureLoad(bg_tex, dst_xy, 0);
+    let bg_xy = dst_xy - vec2<i32>(i32(u.bg_off.x), i32(u.bg_off.y));
+    let bg = textureLoad(bg_tex, bg_xy, 0);
     var mxy = dst_xy - vec2<i32>(i32(u.rect.x), i32(u.rect.y));
     if (u.inv_t.z > 0.5) {
         let lp = vec2<f32>(
@@ -61,10 +63,15 @@ pub(crate) struct SubpixelTextPass {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
+    pub(super) last_used: u64,
 }
 
 impl SubpixelTextPass {
-    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rsswind-subpixel-wgsl"),
             source: wgpu::ShaderSource::Wgsl(SUBPIXEL_WGSL.into()),
@@ -98,11 +105,11 @@ impl SubpixelTextPass {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("rsswind-subpixel-uniform"),
-            size: 64,
+            size: 80,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -110,6 +117,7 @@ impl SubpixelTextPass {
             bgl,
             pipeline,
             uniform_buf,
+            last_used: 0,
         }
     }
 
@@ -132,7 +140,11 @@ impl SubpixelTextPass {
         if mask_size[0] == 0 || mask_size[1] == 0 || scissor[2] == 0 || scissor[3] == 0 {
             return;
         }
-        queue.write_buffer(&self.uniform_buf, 0, &encode_uniform(fg, ox, oy, mask_size, inv_xf));
+        queue.write_buffer(
+            &self.uniform_buf,
+            0,
+            &encode_uniform(fg, ox, oy, mask_size, inv_xf, [scissor[0], scissor[1]]),
+        );
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("rsswind-subpixel-bg"),
             layout: &self.bgl,
@@ -251,13 +263,14 @@ fn encode_uniform(
     oy: i32,
     mask_size: [u32; 2],
     inv_xf: Option<[f32; 6]>,
-) -> [u8; 64] {
+    bg_off: [u32; 2],
+) -> [u8; 80] {
     let (a, b, c, d, tx, ty, flag) = match inv_xf {
         Some(m) => (m[0], m[1], m[2], m[3], m[4], m[5], 1.0),
         None => (1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0),
     };
     #[allow(clippy::cast_precision_loss)]
-    let vals: [f32; 16] = [
+    let vals: [f32; 20] = [
         fg.r.clamp(0.0, 1.0),
         fg.g.clamp(0.0, 1.0),
         fg.b.clamp(0.0, 1.0),
@@ -274,8 +287,12 @@ fn encode_uniform(
         ty,
         flag,
         0.0,
+        bg_off[0] as f32,
+        bg_off[1] as f32,
+        0.0,
+        0.0,
     ];
-    let mut out = [0_u8; 64];
+    let mut out = [0_u8; 80];
     for (i, v) in vals.iter().enumerate() {
         out[i * 4..(i + 1) * 4].copy_from_slice(&v.to_le_bytes());
     }

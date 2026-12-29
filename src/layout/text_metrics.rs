@@ -5,10 +5,7 @@ use std::borrow::Cow;
 use parley::setting::Tag;
 use parley::{Alignment, BaseDirection, FontFeature, Layout, OverflowWrap as ParleyOverflowWrap};
 
-use crate::ir::{
-    OverflowWrap, TextAlign, TextBoxEdge, TextBoxTrim, TextOverflow, TextStyle, TextTransform,
-    TextWrap, WhiteSpace, WordBreak,
-};
+use crate::ir::{OverflowWrap, TextAlign, TextTransform};
 
 /// Paragraph base direction forwarded to `parley`'s bidirectional algorithm.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -43,6 +40,8 @@ pub struct TextMetrics {
     pub line_count: usize,
     /// First line baseline offset from the top edge, in logical pixels.
     pub first_baseline: f32,
+    /// Last line baseline offset from the top edge, in logical pixels.
+    pub last_baseline: f32,
     /// CSS half-leading added above and below the first font's ascent+descent box.
     pub half_leading: f32,
     /// `true` if any shaped run on any line resolved to right-to-left directionality.
@@ -51,72 +50,7 @@ pub struct TextMetrics {
     pub scale: f32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct TextMeasureKey {
-    text: String,
-    max_advance_bits: Option<u32>,
-    font_size_bits: u32,
-    line_height_bits: Option<u32>,
-    font_weight: u16,
-    italic: bool,
-    font_family: Option<String>,
-    letter_spacing_bits: u32,
-    tab_size_bits: u32,
-    overflow_wrap: OverflowWrap,
-    white_space: WhiteSpace,
-    text_overflow: TextOverflow,
-    text_align: TextAlign,
-    text_transform: TextTransform,
-    text_wrap: TextWrap,
-    text_box_trim: TextBoxTrim,
-    text_box_edge: TextBoxEdge,
-    word_break: WordBreak,
-    font_stretch_bits: u32,
-    hyphens: crate::ir::HyphensMode,
-    line_clamp: Option<u16>,
-    features: Vec<([u8; 4], u32)>,
-    direction: TextDirection,
-    dpi_scale_bits: u32,
-}
-
-impl TextMeasureKey {
-    pub(crate) fn new(
-        text: &str,
-        style: &TextStyle,
-        max_advance: Option<f32>,
-        direction: TextDirection,
-        dpi_scale: f32,
-    ) -> Self {
-        Self {
-            text: text.to_owned(),
-            max_advance_bits: max_advance.map(f32::to_bits),
-            font_size_bits: style.font_size.to_bits(),
-            line_height_bits: style.line_height.map(f32::to_bits),
-            font_weight: style.font_weight,
-            italic: style.italic,
-            font_family: style.font_family.clone(),
-            letter_spacing_bits: style.letter_spacing.to_bits(),
-            tab_size_bits: style.tab_size.to_bits(),
-            overflow_wrap: style.overflow_wrap,
-            white_space: style.white_space,
-            text_overflow: style.text_overflow,
-            text_align: style.text_align,
-            text_transform: style.text_transform,
-            text_wrap: style.text_wrap,
-            text_box_trim: style.text_box_trim,
-            text_box_edge: style.text_box_edge,
-            word_break: style.word_break,
-            font_stretch_bits: style.font_stretch_pct.to_bits(),
-            hyphens: style.hyphens,
-            line_clamp: style.line_clamp,
-            features: style.features.clone(),
-            direction,
-            dpi_scale_bits: dpi_scale.to_bits(),
-        }
-    }
-}
-
-/// Computes CSS 2.1/Inline-3 half-leading added above and below the font content box.
+/// CSS 2.1/Inline-3 half-leading added above and below the font content box.
 #[must_use]
 pub fn compute_half_leading(
     font_size: f32,
@@ -246,12 +180,15 @@ pub(crate) fn extract_metrics(
     let mut half_leading = 0.0;
     let mut first_font_seen = false;
     let mut first_baseline = 0.0;
+    let mut last_baseline = 0.0;
     let mut line_count = 0usize;
 
     for line in layout.lines() {
+        let base = line.metrics().baseline * inv;
         if line_count == 0 {
-            first_baseline = line.metrics().baseline * inv;
+            first_baseline = base;
         }
+        last_baseline = base;
         line_count = line_count.saturating_add(1);
         for run in line.runs() {
             if run.is_rtl() {
@@ -277,6 +214,7 @@ pub(crate) fn extract_metrics(
         height: layout.height() * inv,
         line_count,
         first_baseline,
+        last_baseline,
         half_leading,
         has_rtl,
         scale,

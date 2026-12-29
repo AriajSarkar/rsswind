@@ -15,6 +15,11 @@ pub(super) const DOUBLE_CLICK_WINDOW: std::time::Duration = std::time::Duration:
 
 impl AppState {
     pub fn pointer_move(&mut self, x: f32, y: f32) -> EventResult {
+        self.interaction.last_pointer = [x, y];
+        if self.interaction.context_menu.handle_pointer_move(x, y) {
+            self.dirty = true;
+            return self.event_result(true, None, None, None);
+        }
         if let Some(res) = self.try_resize_drag_move(x, y) {
             return res;
         }
@@ -26,6 +31,8 @@ impl AppState {
         }
         let sb_changed = self.update_scrollbar_hover(x, y);
         let hit = hit_test(&self.resolved, &self.stacking, x, y);
+        let tip_changed = self.update_tooltip_hover(hit, x, y);
+        let drag_changed = self.update_internal_drag(hit, x, y);
         let cursor = if self.interaction.hovered_scrollbar.is_some() {
             CursorKind::Default
         } else if let Some(rc) = self.resize_handle_cursor_at(x, y) {
@@ -44,7 +51,7 @@ impl AppState {
         };
         let hover_changed = self.hovered != hit;
         let cursor_changed = self.cursor != cursor;
-        if !hover_changed && !cursor_changed && !sb_changed {
+        if !hover_changed && !cursor_changed && !sb_changed && !tip_changed && !drag_changed {
             return self.event_result(false, None, None, None);
         }
         if let Some(prev_id) = self.hovered {
@@ -64,6 +71,8 @@ impl AppState {
             .as_ref()
             .is_some_and(crate::css::RuleIndex::has_interactive_rules);
         let needs_redraw = sb_changed
+            || tip_changed
+            || drag_changed
             || cursor_changed
             || has_raw_interactive
             || self.hover_key_prev != self.hover_key_next;
@@ -80,6 +89,12 @@ impl AppState {
     }
 
     pub fn pointer_down_with_mods(&mut self, x: f32, y: f32, shift: bool) -> EventResult {
+        self.interaction.last_pointer = [x, y];
+        let _ = self.interaction.tooltip.dismiss();
+        if self.interaction.context_menu.handle_pointer_down(x, y) {
+            self.dirty = true;
+            return self.event_result(true, None, None, None);
+        }
         if let Some(res) = self.try_resize_pointer_down(x, y) {
             return res;
         }
@@ -87,6 +102,7 @@ impl AppState {
             return res;
         }
         let hit = hit_test(&self.resolved, &self.stacking, x, y);
+        self.begin_internal_drag(hit, x, y);
         let dismissed = self.dismiss_popovers_outside(hit);
         if let Some(id) = hit {
             self.record_click_streak(id);
@@ -126,6 +142,13 @@ impl AppState {
             return self.event_result(true, None, None, None);
         }
         let hit = hit_test(&self.resolved, &self.stacking, x, y);
+        if self.finish_internal_drag(hit) {
+            self.active = None;
+            self.refresh_pseudo_states();
+            self.invalidate_styles();
+            self.dirty = true;
+            return self.event_result(true, None, None, None);
+        }
         let pressed = self.active.take();
         let release_target =
             hit.and_then(|id| find_click_target(&self.root, id, &mut self.path_id_scratch));
@@ -256,30 +279,5 @@ impl AppState {
             self.dirty = true;
         }
         self.event_result(changed, None, changed.then_some((target_id, clamped)), None)
-    }
-
-    fn trigger_click(&mut self, id: NodeId) {
-        let (on_click, win_action) = find_node(&self.root, id)
-            .map_or((None, None), |n| (n.on_click.clone(), n.window_action));
-        if let Some(action) = win_action
-            && action != WindowAction::DragWindow
-        {
-            self.window_actions.push(action);
-        }
-        if let Some(handler) = on_click {
-            handler(id);
-        }
-    }
-
-    fn trigger_click_and_dblclick(&mut self, id: NodeId) {
-        self.trigger_click(id);
-        let is_dbl = self.interaction.click_streak.is_some_and(|(prev, when, n)| {
-            prev == id && n == 2 && when.elapsed() <= DOUBLE_CLICK_WINDOW
-        });
-        if is_dbl
-            && let Some(handler) = find_node(&self.root, id).and_then(|n| n.on_double_click.clone())
-        {
-            handler(id);
-        }
     }
 }

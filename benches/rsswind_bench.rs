@@ -157,11 +157,85 @@ fn bench_vello_cpu_frame(c: &mut Criterion) {
     });
 }
 
+fn build_n_row_tree(count: u64) -> (LayoutTree, NodeId) {
+    let mut tree = LayoutTree::new();
+    let mut row_ids = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
+    let row_style = ComputedStyle {
+        display: DisplayMode::Flex,
+        flex_direction: FlexDirection::Row,
+        height: Some(24.0),
+        width: Some(800.0),
+        ..ComputedStyle::default()
+    };
+    for i in 0_u64..count {
+        let id = NodeId(i + 2);
+        let _ = tree.insert_leaf(id, row_style.clone(), Some(format!("proc-{i:05}")));
+        row_ids.push(id);
+    }
+    let root_id = NodeId(1);
+    #[allow(clippy::cast_precision_loss)]
+    let root_style = ComputedStyle {
+        display: DisplayMode::Flex,
+        flex_direction: FlexDirection::Column,
+        width: Some(800.0),
+        height: Some((count as f32) * 24.0),
+        ..ComputedStyle::default()
+    };
+    let _ = tree.insert_container(root_id, root_style, &row_ids);
+    let _ = tree.set_root(root_id);
+    (tree, NodeId(count / 2 + 2))
+}
+
+fn bench_10k_row_storms(c: &mut Criterion) {
+    let viewport = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    let (mut tree, target) = build_n_row_tree(10_000);
+    let _ = tree.compute_layout(viewport);
+    c.bench_function("clean_skip_10000_rows", |b| {
+        b.iter(|| black_box(tree.compute_layout(viewport).ok()));
+    });
+    let mut toggle = false;
+    c.bench_function("telemetry_tick_1_dirty_in_10000_rows", |b| {
+        b.iter(|| {
+            toggle = !toggle;
+            let text = if toggle {
+                "proc-05000-14%".to_owned()
+            } else {
+                "proc-05000-27%".to_owned()
+            };
+            let _ = tree.set_text(target, Some(text));
+            black_box(tree.compute_layout(viewport).ok())
+        });
+    });
+    let mut wide = false;
+    c.bench_function("resize_storm_10000_rows", |b| {
+        b.iter(|| {
+            wide = !wide;
+            let vp = Rect {
+                x: 0.0,
+                y: 0.0,
+                width: if wide {
+                    1280.0
+                } else {
+                    640.0
+                },
+                height: 600.0,
+            };
+            black_box(tree.compute_layout(vp).ok())
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_cascade,
     bench_full_layout,
     bench_incremental_relayout,
+    bench_10k_row_storms,
     bench_vello_cpu_frame
 );
 criterion_main!(benches);

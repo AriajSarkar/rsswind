@@ -188,6 +188,57 @@ pub(super) fn encode_fill_with_transform(
     });
 }
 
+pub(super) fn encode_blended_gradient(
+    scene: &mut Scene,
+    rect: Rect,
+    radii: CornerRadii,
+    gradient: &IrGradient,
+    blend_mode: IrBlendMode,
+    clip: Option<Rect>,
+) {
+    let (grad, grad_xf) = to_peniko_gradient(rect, gradient);
+    let bm = to_peniko_blend(blend_mode);
+    if bm.is_some() {
+        scene.push_layer(None, bm, None, None, None);
+    }
+    encode_fill_with_transform(scene, rect, radii, clip, grad, grad_xf);
+    if bm.is_some() {
+        scene.pop_layer();
+    }
+}
+
+pub(super) fn emit_clear_if_blended(
+    cmds: &[crate::paint::DrawCommand],
+    scene: &mut Scene,
+    viewport: Rect,
+    fallback_clear: Option<crate::ir::Color>,
+    clear: &mut crate::ir::Color,
+) -> bool {
+    use crate::paint::DrawCommand;
+    let has_blend = cmds.iter().any(|c| {
+        matches!(
+            c,
+            DrawCommand::FillGradient { blend_mode, .. }
+                | DrawCommand::BackgroundImage { blend_mode, .. }
+                | DrawCommand::BeginLayer { blend_mode, .. }
+                if *blend_mode != IrBlendMode::Normal
+        )
+    });
+    if has_blend && let Some(DrawCommand::Clear(c)) = cmds.first() {
+        let bg = if *c == crate::ir::Color::TRANSPARENT {
+            fallback_clear.unwrap_or(*c)
+        } else {
+            *c
+        };
+        *clear = bg;
+        if bg.a >= 0.999 {
+            encode_fill(scene, viewport, CornerRadii::ZERO, None, to_alpha_color(bg));
+        }
+        return true;
+    }
+    false
+}
+
 pub(super) fn is_uniform_radii(r: CornerRadii) -> bool {
     (r.top_left - r.top_right).abs() < 0.05
         && (r.top_left - r.bottom_right).abs() < 0.05

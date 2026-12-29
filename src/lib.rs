@@ -31,6 +31,8 @@ pub use ir::{
     Color, ColorSpace, ComputedStyle, Diagnostic, DiagnosticSeverity, NodeId, Rect, ResolvedNode,
     StackingItem,
 };
+#[cfg(feature = "macros")]
+pub use rsswind_macros::{css_classes, tw};
 
 /// Convenience imports for authoring Tailwind-first `rsswind` UIs and `styles.rs` theme sheets.
 pub mod prelude {

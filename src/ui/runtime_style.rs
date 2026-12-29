@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::css::{Stylesheet, expand_utility_class, parse_stylesheet};
+use crate::css::{CascadeRule, Stylesheet, expand_class_delta};
 use crate::ir::{ComputedStyle, Diagnostic, DisplayMode, NodeId, OverflowMode, ResolvedNode};
 
 use super::node::{Node, NodeKind};
@@ -13,12 +13,8 @@ pub(super) fn collect_class_signature(root: &Node) -> Vec<String> {
     tokens.into_iter().map(str::to_owned).collect()
 }
 
-pub(super) fn build_combined_stylesheet_from_sig(
-    tokens: &[String],
-    base: &Stylesheet,
-) -> (Stylesheet, Vec<String>, bool) {
-    let base_classes: HashSet<&str> = base
-        .cascade_rules
+pub(super) fn base_class_set(base: &Stylesheet) -> HashSet<&str> {
+    base.cascade_rules
         .iter()
         .flat_map(|r| r.selector.split('.').skip(1))
         .map(|s| {
@@ -26,52 +22,82 @@ pub(super) fn build_combined_stylesheet_from_sig(
                 .next()
                 .unwrap_or("")
         })
+        .collect()
+}
+
+pub(super) fn rule_flags(rules: &[CascadeRule]) -> (bool, bool, bool) {
+    let mut sib = false;
+    let mut desc = false;
+    let mut exact_nth = false;
+    for r in rules {
+        sib |= r.selector.contains('+') || r.selector.contains('~');
+        desc |= r.selector.contains(":has(");
+        if let Some(pos) = r.selector.find(":nth-") {
+            let tail = &r.selector[pos..];
+            let is_parity = tail.contains("(odd)")
+                || tail.contains("(even)")
+                || tail.contains("(2n)")
+                || tail.contains("(2n+1)");
+            if !is_parity {
+                exact_nth = true;
+            }
+        }
+    }
+    (sib, desc, exact_nth)
+}
+
+pub(super) fn build_combined_stylesheet_from_sig(
+    tokens: &[String],
+    base: &Stylesheet,
+) -> (Stylesheet, Vec<String>, (bool, bool, bool)) {
+    let base_classes = base_class_set(base);
+    let token_refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let delta = expand_class_delta(&token_refs);
+    let unexpanded: Vec<String> = delta
+        .unexpanded
+        .into_iter()
+        .filter(|tok| !base_classes.contains(tok.as_str()))
         .collect();
-
-    let mut unexpanded = Vec::new();
-    let mut css = String::new();
-    for tok in tokens {
-        if let Some(rule) = expand_utility_class(tok) {
-            let block = if rule.important {
-                rule.declarations
-                    .split(';')
-                    .filter(|s| !s.trim().is_empty())
-                    .map(|s| format!("{} !important;", s.trim()))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            } else {
-                rule.declarations
-            };
-            let mut line = format!("{} {{ {block} }}", rule.selector);
-            if let Some(cq) = rule.container {
-                line = format!("@container {cq} {{ {line} }}");
-            }
-            if let Some(mq) = rule.media {
-                line = format!("@media {mq} {{ {line} }}");
-            }
-            css.push_str(&line);
-            css.push('\n');
-        } else if !matches!(tok.as_str(), "group" | "peer" | "dark")
-            && !base_classes.contains(tok.as_str())
-        {
-            unexpanded.push(tok.clone());
-        }
-    }
-
     let mut combined = base.clone();
-    if let Ok(extra) = parse_stylesheet(&css) {
-        let base_order = combined.cascade_rules.len();
-        for (idx, mut rule) in extra.cascade_rules.into_iter().enumerate() {
-            rule.source_order = base_order + idx;
-            combined.cascade_rules.push(rule);
-        }
-        combined.rules.extend(extra.rules);
+    let base_order = combined.cascade_rules.len();
+    for (idx, mut rule) in delta.rules.into_iter().enumerate() {
+        rule.source_order = base_order + idx;
+        combined.cascade_rules.push(rule);
     }
-    let has_sibling_comb = combined
-        .cascade_rules
-        .iter()
-        .any(|r| r.selector.contains('+') || r.selector.contains('~'));
-    (combined, unexpanded, has_sibling_comb)
+    let flags = rule_flags(&combined.cascade_rules);
+    (combined, unexpanded, flags)
+}
+
+pub(super) fn apply_class_delta(
+    base: &Stylesheet,
+    sig: &[String],
+    combined: &mut Stylesheet,
+    rule_index: &mut crate::css::RuleIndex,
+    cached_sig: &mut Vec<String>,
+    unexpanded_out: &mut Vec<String>,
+    flags: &mut (bool, bool, bool),
+) -> (bool, bool) {
+    let known: HashSet<&str> = cached_sig.iter().map(String::as_str).collect();
+    let added: Vec<&str> = sig.iter().map(String::as_str).filter(|t| !known.contains(t)).collect();
+    if added.is_empty() {
+        return (false, false);
+    }
+    let delta = expand_class_delta(&added);
+    let base_classes = base_class_set(base);
+    for tok in delta.unexpanded {
+        if !base_classes.contains(tok.as_str()) && !unexpanded_out.contains(&tok) {
+            unexpanded_out.push(tok);
+        }
+    }
+    let (sib, desc, exact_nth) = rule_flags(&delta.rules);
+    flags.0 |= sib;
+    flags.1 |= desc;
+    flags.2 |= exact_nth;
+    let needs_compact = rule_index.append_rules(combined, delta.rules);
+    for tok in added {
+        cached_sig.push(tok.to_owned());
+    }
+    (true, needs_compact)
 }
 
 fn collect_classes<'a>(node: &'a Node, out: &mut BTreeSet<&'a str>) {

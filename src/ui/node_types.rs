@@ -58,6 +58,7 @@ pub enum Role {
     CheckBox,
     Radio,
     ProgressIndicator,
+    Tooltip,
 }
 
 /// Window-management action requested by a custom frameless titlebar widget.
@@ -147,3 +148,8 @@ impl KeyEvent {
         self
     }
 }
+
+/// Callback invoked when an internal draggable payload is dropped onto a target node.
+pub type DropHandler = std::sync::Arc<dyn Fn(crate::ir::NodeId, &str) + Send + Sync>;
+/// Callback invoked when OS files are hovered or dropped onto a node.
+pub type FileDropHandler = std::sync::Arc<dyn Fn(&[std::path::PathBuf]) + Send + Sync>;

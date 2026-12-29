@@ -4,10 +4,9 @@ use vello_gpu::Scene;
 use vello_gpu::kurbo::Affine;
 
 use super::display_list_gpu_effects::{
-    LayerFrame, encode_box_shadow, encode_fill, encode_fill_with_transform, encode_layer_begin,
+    LayerFrame, encode_blended_gradient, encode_box_shadow, encode_fill, encode_layer_begin,
     encode_layer_end,
 };
-use super::display_list_gpu_gradient::to_peniko_gradient;
 use super::display_list_gpu_helpers::to_alpha_color;
 use super::display_list_gpu_shadow::{
     MultiShadowSpec, encode_multi_shadow, find_matching_end_layer,
@@ -31,7 +30,13 @@ pub(super) fn encode_commands(
     current_transform: &mut Affine,
     layer_stack: &mut Vec<LayerFrame>,
 ) {
-    let mut i = 0;
+    let mut i = usize::from(super::display_list_gpu_effects::emit_clear_if_blended(
+        cmds,
+        scene,
+        viewport,
+        fallback_clear,
+        clear,
+    ));
     while i < cmds.len() {
         let cmd = &cmds[i];
         if let DrawCommand::BeginLayer {
@@ -97,6 +102,7 @@ fn encode_misc_cmd(
     gpu: &mut GpuRenderer,
     cmd: &DrawCommand,
     scale: f32,
+    viewport: Rect,
     scene: &mut Scene,
     current_transform: Affine,
 ) {
@@ -149,14 +155,27 @@ fn encode_misc_cmd(
                 );
             });
         }
+        DrawCommand::BackgroundImage {
+            ..
+        }
+        | DrawCommand::TextBgClip {
+            ..
+        } => {
+            super::display_list_gpu_bg::encode_bg_image_cmd(
+                gpu,
+                scene,
+                cmd,
+                scale,
+                viewport,
+                current_transform,
+            );
+        }
         sb @ (DrawCommand::OverlayScrollbar {
             ..
         }
         | DrawCommand::OverlayScrollbarH {
             ..
-        }) => {
-            encode_scrollbar_cmd(scene, sb);
-        }
+        }) => encode_scrollbar_cmd(scene, sb),
         _ => {}
     }
 }
@@ -165,6 +184,7 @@ pub(super) fn encode_draw_cmd(
     gpu: &mut GpuRenderer,
     cmd: &DrawCommand,
     scale: f32,
+    viewport: Rect,
     scene: &mut Scene,
     current_transform: Affine,
 ) {
@@ -174,66 +194,40 @@ pub(super) fn encode_draw_cmd(
             radii,
             color,
             clip,
-        } => {
-            encode_fill(scene, *rect, *radii, *clip, to_alpha_color(*color));
-        }
+        } => encode_fill(scene, *rect, *radii, *clip, to_alpha_color(*color)),
         DrawCommand::FillGradient {
             rect,
             radii,
             gradient,
+            blend_mode,
             clip,
             ..
-        } => {
-            let (grad, grad_xf) = to_peniko_gradient(*rect, gradient);
-            encode_fill_with_transform(scene, *rect, *radii, *clip, grad, grad_xf);
-        }
-        DrawCommand::Ring {
-            rect,
-            radii,
-            ring,
-            clip,
-        } => {
-            super::display_list_gpu_stroke::encode_ring(scene, *rect, *radii, *ring, *clip);
-        }
-        bg @ (DrawCommand::BackgroundImage {
-            ..
-        }
-        | DrawCommand::TextBgClip {
-            ..
-        }) => {
-            super::display_list_gpu_bg::encode_bg_image_cmd(
-                gpu,
-                scene,
-                bg,
-                scale,
-                current_transform,
-            );
-        }
+        } => encode_blended_gradient(scene, *rect, *radii, gradient, *blend_mode, *clip),
         DrawCommand::BoxShadow {
             rect,
             radii,
             shadow,
             clip,
-        } => {
-            encode_box_shadow(scene, *rect, *radii, *shadow, *clip);
-        }
+        } => encode_box_shadow(scene, *rect, *radii, *shadow, *clip),
         DrawCommand::Border {
             rect,
             radii,
             borders,
             clip,
-        } => {
-            with_clip(scene, *clip, |s| draw_borders(s, *rect, *radii, *borders));
-        }
+        } => with_clip(scene, *clip, |s| draw_borders(s, *rect, *radii, *borders)),
         DrawCommand::Outline {
             rect,
             radii,
             outline,
             clip,
-        } => {
-            encode_outline(scene, *rect, *radii, *outline, *clip);
-        }
-        other => encode_misc_cmd(gpu, other, scale, scene, current_transform),
+        } => encode_outline(scene, *rect, *radii, *outline, *clip),
+        DrawCommand::Ring {
+            rect,
+            radii,
+            ring,
+            clip,
+        } => super::display_list_gpu_helpers::encode_ring(scene, *rect, *radii, *ring, *clip),
+        other => encode_misc_cmd(gpu, other, scale, viewport, scene, current_transform),
     }
 }
 
@@ -291,7 +285,7 @@ pub(super) fn encode_command(
             {
                 return;
             }
-            encode_draw_cmd(gpu, other, scale, scene, *current_transform);
+            encode_draw_cmd(gpu, other, scale, viewport, scene, *current_transform);
         }
     }
 }

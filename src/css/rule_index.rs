@@ -5,17 +5,21 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::Stylesheet;
+use super::cascade::CascadeRule;
+use super::intern::{CssInterner, selector_bucket_key};
 use super::media::CustomVariant;
-use super::palette::build_theme_map;
+use super::palette::build_theme_map_arc;
 use super::selector::ElementState;
-use super::selector_scan::{for_each_top_level_comma, read_ident, tokenize_combinators};
 
-/// Pre-indexed rule buckets and cached theme variables derived from a [`Stylesheet`].
+/// Pre-indexed rule buckets, bounded atom interner, and cached theme variables for [`Stylesheet`].
 #[derive(Debug, Clone, Default)]
 pub struct RuleIndex {
     pub(crate) theme_vars: Arc<BTreeMap<String, String>>,
     pub(crate) has_starting_style: bool,
     has_interactive_rules: bool,
+    base_rule_count: usize,
+    delta_rule_count: usize,
+    interner: CssInterner,
     by_class: HashMap<String, Vec<usize>>,
     by_id: HashMap<String, Vec<usize>>,
     by_tag: HashMap<String, Vec<usize>>,
@@ -27,9 +31,12 @@ impl RuleIndex {
     #[must_use]
     pub fn from_stylesheet(sheet: &Stylesheet) -> Self {
         let mut idx = Self {
-            theme_vars: Arc::new(build_theme_map(sheet)),
+            theme_vars: build_theme_map_arc(sheet),
             has_starting_style: false,
             has_interactive_rules: false,
+            base_rule_count: sheet.cascade_rules.len(),
+            delta_rule_count: 0,
+            interner: CssInterner::new(),
             by_class: HashMap::new(),
             by_id: HashMap::new(),
             by_tag: HashMap::new(),
@@ -42,23 +49,113 @@ impl RuleIndex {
             .map(|v| v.name.as_str())
             .collect();
         for (rule_idx, rule) in sheet.cascade_rules.iter().enumerate() {
-            if rule.starting_style {
-                idx.has_starting_style = true;
-            }
-            if !idx.has_interactive_rules
-                && (selector_is_interactive(&rule.selector)
-                    || interactive_variants.iter().any(|name| rule.selector.contains(name)))
-            {
-                idx.has_interactive_rules = true;
-            }
-            match subject_bucket(&rule.selector, &sheet.custom_variants) {
-                Bucket::Class(cls) => idx.by_class.entry(cls).or_default().push(rule_idx),
-                Bucket::Id(id) => idx.by_id.entry(id).or_default().push(rule_idx),
-                Bucket::Tag(tag) => idx.by_tag.entry(tag).or_default().push(rule_idx),
-                Bucket::Universal => idx.universal.push(rule_idx),
-            }
+            idx.index_one_rule(rule_idx, rule, &sheet.custom_variants, &interactive_variants);
         }
         idx
+    }
+
+    /// Incrementally indexes newly appended rules starting at `start_idx` (zero full rebuild!).
+    ///
+    /// Returns `true` if compaction via [`Self::from_stylesheet`] is recommended
+    /// (`delta_rule_count > 2 * base_rule_count.max(1)`).
+    pub fn insert_rule_delta(&mut self, sheet: &Stylesheet, start_idx: usize) -> bool {
+        let interactive_variants: BTreeSet<&str> = sheet
+            .custom_variants
+            .iter()
+            .filter(|v| selector_is_interactive(&v.selector_template))
+            .map(|v| v.name.as_str())
+            .collect();
+        for (offset, rule) in sheet.cascade_rules.iter().skip(start_idx).enumerate() {
+            self.index_one_rule(
+                start_idx + offset,
+                rule,
+                &sheet.custom_variants,
+                &interactive_variants,
+            );
+            self.delta_rule_count = self.delta_rule_count.saturating_add(1);
+        }
+        self.needs_compaction()
+    }
+
+    /// Appends `rules` directly into both `sheet` and `self`, avoiding full clone/re-index.
+    ///
+    /// Returns `true` if compaction is recommended after the append.
+    pub fn append_rules(&mut self, sheet: &mut Stylesheet, rules: Vec<CascadeRule>) -> bool {
+        if rules.is_empty() {
+            return self.needs_compaction();
+        }
+        let start = sheet.cascade_rules.len();
+        for (offset, mut rule) in rules.into_iter().enumerate() {
+            rule.source_order = start + offset;
+            sheet.cascade_rules.push(rule);
+        }
+        self.insert_rule_delta(sheet, start)
+    }
+
+    /// Returns `true` when incremental delta growth exceeds `2 * base_rule_count`.
+    #[must_use]
+    pub const fn needs_compaction(&self) -> bool {
+        let base = if self.base_rule_count == 0 {
+            1
+        } else {
+            self.base_rule_count
+        };
+        self.delta_rule_count > base.saturating_mul(2)
+    }
+
+    /// Applies token overrides into `theme_vars` via copy-on-write (`O(overrides)`).
+    pub fn override_theme_tokens<'a>(
+        &mut self,
+        overrides: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) {
+        let map = Arc::make_mut(&mut self.theme_vars);
+        for (name, value) in overrides {
+            let key = if name.starts_with("--") {
+                name.to_owned()
+            } else {
+                format!("--{name}")
+            };
+            map.insert(key, value.to_owned());
+        }
+    }
+
+    /// Returns the number of atoms retained in the bounded interner.
+    #[must_use]
+    pub const fn interned_atom_count(&self) -> usize {
+        self.interner.len()
+    }
+
+    fn index_one_rule(
+        &mut self,
+        rule_idx: usize,
+        rule: &CascadeRule,
+        custom_variants: &[CustomVariant],
+        interactive_variants: &BTreeSet<&str>,
+    ) {
+        if rule.starting_style {
+            self.has_starting_style = true;
+        }
+        if !self.has_interactive_rules
+            && (selector_is_interactive(&rule.selector)
+                || interactive_variants.iter().any(|name| rule.selector.contains(name)))
+        {
+            self.has_interactive_rules = true;
+        }
+        match selector_bucket_key(&rule.selector, custom_variants) {
+            Bucket::Class(cls) => {
+                let _ = self.interner.intern(&cls);
+                self.by_class.entry(cls).or_default().push(rule_idx);
+            }
+            Bucket::Id(id) => {
+                let _ = self.interner.intern(&id);
+                self.by_id.entry(id).or_default().push(rule_idx);
+            }
+            Bucket::Tag(tag) => {
+                let _ = self.interner.intern(&tag);
+                self.by_tag.entry(tag).or_default().push(rule_idx);
+            }
+            Bucket::Universal => self.universal.push(rule_idx),
+        }
     }
 
     /// Returns `true` if any rule in the indexed stylesheet targets pointer/focus pseudo-states.
@@ -92,7 +189,7 @@ impl RuleIndex {
     }
 }
 
-enum Bucket {
+pub(super) enum Bucket {
     Class(String),
     Id(String),
     Tag(String),
@@ -100,8 +197,7 @@ enum Bucket {
 }
 
 fn selector_is_interactive(selector: &str) -> bool {
-    let lower = selector.to_ascii_lowercase();
-    [
+    const PSEUDOS: &[&str] = &[
         ":hover",
         ":active",
         ":focus",
@@ -112,102 +208,7 @@ fn selector_is_interactive(selector: &str) -> bool {
         ":required",
         ":invalid",
         ":read-only",
-    ]
-    .iter()
-    .any(|pseudo| lower.contains(pseudo))
-}
-
-fn subject_bucket(selector_list: &str, variants: &[CustomVariant]) -> Bucket {
-    let mut single: Option<&str> = None;
-    let mut count = 0_usize;
-    for_each_top_level_comma(selector_list, |sel| {
-        if count == 0 {
-            single = Some(sel);
-        }
-        count += 1;
-    });
-    let Some(selector) = single.filter(|_| count == 1) else {
-        return Bucket::Universal;
-    };
-    let tokens = tokenize_combinators(selector);
-    let Some((_, last)) = tokens.last().copied() else {
-        return Bucket::Universal;
-    };
-    let bytes = last.as_bytes();
-    let mut best_class: Option<String> = None;
-    let mut found_id: Option<String> = None;
-    let mut found_tag: Option<String> = None;
-    let (mut i, mut paren, mut bracket) = (0_usize, 0_usize, 0_usize);
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 2,
-            b'(' => {
-                paren += 1;
-                i += 1;
-            }
-            b')' => {
-                paren = paren.saturating_sub(1);
-                i += 1;
-            }
-            b'[' => {
-                bracket += 1;
-                i += 1;
-            }
-            b']' => {
-                bracket = bracket.saturating_sub(1);
-                i += 1;
-            }
-            b'.' if paren == 0 && bracket == 0 => {
-                let (cls, next) = read_ident(last, i + 1);
-                if next == i + 1 || cls.is_empty() {
-                    return Bucket::Universal;
-                }
-                if variants
-                    .iter()
-                    .any(|v| cls.strip_prefix(v.name.as_str()).is_some_and(|r| r.starts_with(':')))
-                {
-                    return Bucket::Universal;
-                }
-                if best_class.as_ref().is_none_or(|b| cls.len() > b.len()) {
-                    best_class = Some(cls.into_owned());
-                }
-                i = next;
-            }
-            b'#' if paren == 0 && bracket == 0 => {
-                let (id, next) = read_ident(last, i + 1);
-                if next == i + 1 || id.is_empty() {
-                    return Bucket::Universal;
-                }
-                found_id = Some(id.into_owned());
-                i = next;
-            }
-            b':' if paren == 0 && bracket == 0 => {
-                let start = if bytes.get(i + 1) == Some(&b':') {
-                    i + 2
-                } else {
-                    i + 1
-                };
-                let (_, next) = read_ident(last, start);
-                i = next.max(i + 1);
-            }
-            b'*' if paren == 0 && bracket == 0 => i += 1,
-            b if paren == 0 && bracket == 0 && i == 0 && b.is_ascii_alphabetic() => {
-                let (tag, next) = read_ident(last, i);
-                if !tag.is_empty() {
-                    found_tag = Some(tag.to_ascii_lowercase());
-                }
-                i = next.max(i + 1);
-            }
-            _ => i += 1,
-        }
-    }
-    if let Some(cls) = best_class {
-        Bucket::Class(cls)
-    } else if let Some(id) = found_id {
-        Bucket::Id(id)
-    } else if let Some(tag) = found_tag {
-        Bucket::Tag(tag)
-    } else {
-        Bucket::Universal
-    }
+    ];
+    let lower = selector.to_ascii_lowercase();
+    PSEUDOS.iter().any(|pseudo| lower.contains(pseudo))
 }

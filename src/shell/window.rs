@@ -35,6 +35,7 @@ pub struct WindowState {
     pub physical_size: [u32; 2],
     pub scale_factor: f64,
     pub dirty: bool,
+    pub ime_allowed: bool,
     pub ime_enabled: bool,
     pub ime_preedit: Option<(String, Option<(usize, usize)>)>,
     pub last_committed_text: Option<String>,
@@ -54,6 +55,7 @@ impl WindowState {
             ],
             scale_factor: scale,
             dirty: true,
+            ime_allowed: false,
             ime_enabled: false,
             ime_preedit: None,
             last_committed_text: None,
@@ -116,6 +118,21 @@ impl WindowState {
             return false;
         }
         self.cursor = cursor;
+        true
+    }
+
+    /// Updates whether OS IME input is allowed for the currently focused node.
+    ///
+    /// Returns `true` when the flag flipped so callers only invoke OS APIs on change.
+    pub fn set_ime_allowed(&mut self, allowed: bool) -> bool {
+        if self.ime_allowed == allowed {
+            return false;
+        }
+        self.ime_allowed = allowed;
+        if !allowed {
+            self.ime_enabled = false;
+            self.ime_preedit = None;
+        }
         true
     }
 

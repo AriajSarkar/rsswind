@@ -186,10 +186,18 @@ impl AppState {
             self.dirty = true;
             return self.event_result(true, None, None, None);
         }
+        if self.interaction.context_menu.handle_key(ev) {
+            self.dirty = true;
+            return self.event_result(true, None, None, None);
+        }
         if ev.key == KeyCode::Tab {
             return self.key_tab(ev.shift);
         }
         if ev.key == KeyCode::Escape {
+            if self.cancel_overlays_on_escape() {
+                self.dirty = true;
+                return self.event_result(true, None, None, None);
+            }
             let esc = self.key_escape();
             if esc.needs_redraw {
                 return esc;

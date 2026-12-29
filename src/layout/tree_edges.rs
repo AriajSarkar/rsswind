@@ -9,6 +9,40 @@ use crate::ir::{DisplayMode, NodeId};
 use crate::layout::style_convert::{sanitize_zoom, to_taffy_style};
 use crate::layout::tree_types::TreeEntry;
 
+pub(crate) fn retain_live_nodes(
+    taffy: &mut TaffyTree<NodeId>,
+    entries: &mut HashMap<NodeId, TreeEntry>,
+    order: &mut Vec<NodeId>,
+    root: &mut Option<NodeId>,
+    scroll_offsets: &mut HashMap<NodeId, [f32; 2]>,
+    keep: &HashSet<NodeId>,
+) {
+    let stale: Vec<(NodeId, taffy::NodeId)> = entries
+        .iter()
+        .filter(|(id, _)| !keep.contains(id))
+        .map(|(&id, e)| (id, e.taffy_id))
+        .collect();
+    if stale.is_empty() {
+        return;
+    }
+    let stale_set: HashSet<NodeId> = stale.iter().map(|&(id, _)| id).collect();
+    for entry in entries.values_mut() {
+        if entry.parent.is_some_and(|p| stale_set.contains(&p)) {
+            entry.parent = None;
+        }
+        entry.children.retain(|c| !stale_set.contains(c));
+    }
+    for (id, taffy_id) in stale {
+        entries.remove(&id);
+        let _ = taffy.remove(taffy_id);
+        scroll_offsets.remove(&id);
+    }
+    order.retain(|id| keep.contains(id));
+    if root.is_some_and(|r| !keep.contains(&r)) {
+        *root = None;
+    }
+}
+
 pub(crate) fn make_leaf_entry(
     taffy: &mut TaffyTree<NodeId>,
     id: NodeId,
@@ -45,6 +79,15 @@ pub(super) fn propagate_zoom(
     id: NodeId,
     parent_zoom: f32,
 ) {
+    let Some(first) = entries.get(&id).map(|e| {
+        let own = sanitize_zoom(e.style.zoom);
+        (e.effective_zoom, parent_zoom * own)
+    }) else {
+        return;
+    };
+    if (first.0 - first.1).abs() <= f32::EPSILON {
+        return;
+    }
     let mut visited = HashSet::new();
     let mut stack = vec![(id, parent_zoom)];
     while let Some((cur_id, pzoom)) = stack.pop() {

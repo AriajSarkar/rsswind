@@ -9,6 +9,7 @@ pub(crate) const MAX_RT_POOL_DEPTH: usize = 8;
 pub(crate) struct PooledTarget {
     pub(crate) tex: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
+    last_used: u64,
 }
 
 impl PooledTarget {
@@ -36,6 +37,7 @@ impl PooledTarget {
         Self {
             tex,
             view,
+            last_used: 0,
         }
     }
 }
@@ -64,6 +66,7 @@ impl RenderTargetPool {
         &mut self,
         device: &wgpu::Device,
         depth: usize,
+        frame_gen: u64,
     ) -> Option<(wgpu::Texture, wgpu::TextureView)> {
         if depth >= MAX_RT_POOL_DEPTH {
             return None;
@@ -78,8 +81,24 @@ impl RenderTargetPool {
                 slot_idx,
             ));
         }
-        let slot = self.slots.get(depth)?;
+        let slot = self.slots.get_mut(depth)?;
+        slot.last_used = frame_gen;
         Some((slot.tex.clone(), slot.view.clone()))
+    }
+
+    pub(crate) fn trim_idle(&mut self, frame_gen: u64, idle_frames: u64) {
+        while self
+            .slots
+            .last()
+            .is_some_and(|s| frame_gen.saturating_sub(s.last_used) >= idle_frames)
+        {
+            self.slots.pop();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scratch_bytes(&self) -> usize {
+        self.slots.len() * usize::from(self.width) * usize::from(self.height) * 4
     }
 
     #[cfg(test)]
@@ -166,6 +185,11 @@ pub(super) fn copy_tex_region(
             depth_or_array_layers: 1,
         },
     );
+}
+
+pub(super) fn bucket_dim(px: u32, max_dim: u16) -> u16 {
+    let aligned = px.max(1).div_ceil(64).saturating_mul(64);
+    u16::try_from(aligned).unwrap_or(max_dim).min(max_dim).max(1)
 }
 
 pub(crate) fn create_scratch_tex(

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API &amp; Coverage Map — rsswind</title>
+  <meta name="description" content="Complete indexed map of all 11 rsswind modules, prelude, errors, subcrates, 6 partial items, and 7 intentionally excluded areas.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/layout.css">
+  <link rel="stylesheet" href="assets/components.css">
+  <link rel="stylesheet" href="assets/dynamic.css">
+  <script src="assets/search-index.js" defer></script>
+  <script src="assets/site.js" defer></script>
+  <script src="assets/dynamic.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-left">
+    <button class="icon-btn menu-btn" type="button" data-menu-toggle aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14c2-4 5-5 8-2s6 2 8-2"/><path d="M4 18c2-4 5-5 8-2s6 2 8-2" opacity=".65"/></svg></span>
+      <span>rsswind</span>
+    </a>
+    <select class="version-select tabular" data-version-select aria-label="Documentation version"><option value="">Latest</option></select>
+  </div>
+  <div class="topbar-right">
+    <button class="search-btn" type="button" data-search-open aria-label="Search documentation">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Search docs</span><kbd>Ctrl K</kbd>
+    </button>
+    <button class="icon-btn" type="button" data-theme-toggle aria-label="Theme: system" title="Cycle theme: System / Light / Dark">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <a class="icon-btn" href="https://github.com/AriajSarkar/rsswind" aria-label="GitHub repository">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.5 9.5 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+    </a>
+  </div>
+</header>
+<div class="drawer-backdrop" data-drawer-backdrop></div>
+
+<div class="shell">
+  <aside class="sidebar" id="sidebar" data-sidebar aria-label="Documentation">
+    <div class="nav-group"><div class="nav-label">Start</div>
+      <a class="nav-link" href="index.html">Overview</a>
+      <a class="nav-link" href="getting-started.html">Getting Started</a>
+      <a class="nav-link" href="guides.html">Recipes &amp; Guides</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Core Engine</div>
+      <a class="nav-link" href="styling.html">Styling &amp; ThemeSheet</a>
+      <a class="nav-link" href="utilities.html">Supported Utilities</a>
+      <a class="nav-link" href="css-support.html">CSS Properties &amp; At-Rules</a>
+      <a class="nav-link" href="ui-runtime.html">UI Runtime &amp; Widgets</a>
+      <a class="nav-link" href="rendering-gpu.html">Layout, GPU &amp; Shell</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Ecosystem</div>
+      <a class="nav-link" href="subcrates.html">Subcrates &amp; Examples</a>
+      <a class="nav-link" href="api-reference.html" aria-current="page">API &amp; Coverage Map</a>
+      <a class="nav-link" href="llms.txt">LLM Index</a>
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    <section class="glass page-header reveal">
+      <span class="eyebrow">Reference · Generated &amp; Verified Against Source</span>
+      <h1>API &amp; Coverage Map</h1>
+      <p>Every public module in <code>rsswind</code>, error variant, companion crate, the exact 6 partial coverage items, and the 7 intentionally excluded browser-only CSS areas. For signature-level rustdoc, run <code>cargo doc --workspace --no-deps --all-features --open</code> or browse <a href="https://docs.rs/rsswind">docs.rs/rsswind</a>.</p>
+    </section>
+
+    <section class="glass section reveal delay-1" id="api-explorer" data-api-explorer>
+      <h2>Interactive API Explorer</h2>
+      <p>Search and filter every public item generated directly from workspace rustdoc across crates and item kinds. The full interactive rustdoc link appears here automatically in generated site builds; published docs are also available on <a href="https://docs.rs/rsswind">docs.rs/rsswind ↗</a>.</p>
+      <noscript><p>Enable JavaScript to use live symbol filtering, or browse the static module summary table below.</p></noscript>
+    </section>
+
+    <section class="glass section" id="modules">
+      <h2>Public Modules (11 + <code>prelude</code>)</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Module</th><th>Key Public Exports</th></tr></thead>
+          <tbody>
+            <tr><td><code>rsswind</code> (root)</td><td><code>Color</code>, <code>ColorSpace</code>, <code>ComputedStyle</code>, <code>Diagnostic</code>, <code>DiagnosticSeverity</code>, <code>NodeId</code>, <code>Rect</code>, <code>ResolvedNode</code>, <code>StackingItem</code>, <code>Result</code>, <code>RsswindError</code>; plus <code>tw!</code> &amp; <code>css_classes!</code> (<code>macros</code>)</td></tr>
+            <tr><td><code>rsswind::prelude</code></td><td><code>Result</code>, <code>RsswindError</code>, <code>MediaEnv</code>, <code>Stylesheet</code>, <code>ThemeSheet</code>, <code>parse_stylesheet</code>, <code>parse_stylesheet_file</code>, <code>button</code>, <code>button_box</code>, <code>div</code>, <code>input</code>, <code>p</code>, <code>scroll_view</code>, <code>span</code>, <code>text</code>, <code>ui!</code>, <code>AppState</code>, <code>Node</code>, <code>Role</code>, <code>VirtualRows</code>, <code>virtual_slice</code></td></tr>
+            <tr><td><code>rsswind::anim</code></td><td><code>AnimationScheduler</code>, <code>ActiveAnimation</code>, <code>ActiveTransition</code>, <code>AnimValue</code>, <code>EasingFunction</code>, <code>KeyframesRule</code>, <code>RegisteredProperty</code>, <code>StartingStyle</code>, <code>animate_spin</code>, <code>animate_pulse</code>, <code>animate_ping</code>, <code>animate_bounce</code>, <code>step_smooth_scroll</code></td></tr>
+            <tr><td><code>rsswind::css</code></td><td><code>Stylesheet</code>, <code>ThemeSheet</code>, <code>RuleIndex</code>, <code>parse_stylesheet</code>, <code>parse_stylesheet_file</code>, <code>MediaEnv</code>, <code>ContainerQuery</code>, <code>CustomVariant</code>, <code>CssInterner</code>, <code>ClassDelta</code>, <code>expand_class_delta</code>, <code>expand_utility_class</code>, <code>parse_color</code>, <code>mix_colors</code>, <code>gamut_map_oklch</code>, <code>palette_color</code>, <code>parse_gradient</code>, <code>parse_mask</code>, <code>resolve_node_style_cow</code></td></tr>
+            <tr><td><code>rsswind::dx</code></td><td><code>CssReloader</code>, <code>StylesheetDiff</code>, <code>StylesheetWatcher</code> (<code>shell</code>), <code>BoxModel</code>, <code>CascadeWinner</code>, <code>InspectorSnapshot</code>, <code>InspectorOverlayBox</code>, <code>inspect_node</code>, <code>overlay_boxes</code>, <code>compute_box_model</code></td></tr>
+            <tr><td><code>rsswind::error</code></td><td><code>Result&lt;T&gt;</code>, <code>RsswindError::{CssParse, Layout, InvalidCanvasSize, Gpu, Shell, Watch}</code></td></tr>
+            <tr><td><code>rsswind::gpu</code></td><td><code>GpuBackend</code>, <code>GpuPowerPreference</code>, <code>GpuBackendPreference</code>, <code>AdapterKind</code>, <code>AdapterCandidate</code>, <code>SelectedAdapterInfo</code>, <code>rank_candidates</code>, <code>recommended_icd_hint</code>; with <code>gpu</code>: <code>GpuRenderer</code>, <code>AcquiredAdapter</code>, <code>acquire_adapter</code>, <code>RenderPath</code>, <code>CacheFingerprint</code>, <code>load_pipeline_cache</code>, <code>save_pipeline_cache</code></td></tr>
+            <tr><td><code>rsswind::ir</code></td><td><code>ComputedStyle</code>, <code>Color</code>, <code>Gradient</code>, <code>BoxShadow</code>, <code>DropShadow</code>, <code>FilterOps</code>, <code>MaskSpec</code>, <code>BlendMode</code>, <code>CornerRadii</code>, <code>Borders</code>, <code>TextStyle</code>, <code>RgbaImage</code>, <code>Transform2D</code>, <code>ResolvedNode</code>, <code>StackingItem</code>, <code>WillChange</code>, <code>RingSpec</code></td></tr>
+            <tr><td><code>rsswind::layout</code></td><td><code>LayoutTree</code>, <code>LayoutSnapshot</code>, <code>RelayoutStats</code>, <code>FlexTextBox</code>, <code>SharedTextCache</code>, <code>TextMeasurer</code>, <code>TextDirection</code>, <code>ScrollbarGeometry</code>, <code>build_stacking_order</code>, <code>compute_sticky_offset</code>, <code>measure_input_caret_and_selection</code></td></tr>
+            <tr><td><code>rsswind::paint</code></td><td><code>DisplayList</code>, <code>DrawCommand</code>, <code>build_display_list</code>, <code>build_display_list_with_scrollbars</code>, <code>CpuRasterizer</code>, <code>RasterOptions</code>, <code>rasterize_display_list</code>, <code>render_boxes</code>, <code>PaintBox</code>, <code>RgbaColor</code>, <code>RenderedFrame</code>, <code>ScrollbarDrawGeometry</code>, <code>compute_skip_ink_segments</code></td></tr>
+            <tr><td><code>rsswind::shell</code></td><td><code>WindowConfig</code>, <code>WindowState</code>, <code>WindowAction</code>, <code>FramePresenter</code>, <code>ClipboardHandle</code>, <code>A11yLive</code>, <code>A11yTree</code>, <code>build_a11y_tree</code>; with <code>shell</code>: <code>ShellHost</code>, <code>ShellPresenter</code>, <code>ShellEvent</code>, <code>run_shell</code>, <code>convert_winit_key</code>, <code>dispatch_accesskit_action</code>, <code>to_accesskit_update</code></td></tr>
+            <tr><td><code>rsswind::tw</code></td><td><code>div</code>, <code>text</code>, <code>span</code>, <code>p</code>, <code>h1</code>, <code>button</code>, <code>button_box</code>, <code>input</code>, <code>scroll_view</code>, <code>header</code>, <code>aside</code>, <code>nav</code>, <code>main</code>, <code>footer</code>, <code>table</code>, <code>thead</code>, <code>tbody</code>, <code>tr</code>, <code>th</code>, <code>td</code>, <code>img</code>, <code>icon</code>, <code>TwPalette</code>, <code>cx</code></td></tr>
+            <tr><td><code>rsswind::ui</code></td><td><code>ui!</code>, <code>AppState</code>, <code>FrameStats</code>, <code>Node</code>, <code>NodeKind</code>, <code>Role</code>, <code>KeyCode</code>, <code>KeyEvent</code>, <code>CaretMove</code>, <code>WindowAction</code>, <code>DropHandler</code>, <code>FileDropHandler</code>, <code>VirtualRows</code>, <code>VirtualHeights</code>, <code>VirtualWindow</code>, <code>ScrollAlign</code>, <code>virtual_slice</code>, <code>DataGridState</code>, <code>ContextMenuState</code>, <code>ContextMenuItem</code>, <code>TooltipState</code>, <code>ToastQueue</code>, <code>ToastItem</code>, <code>ToastKind</code>, <code>EventResult</code>, <code>PseudoState</code>, <code>hit_test</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="glass section" id="partial">
+      <h2>Partial Coverage Items (6 of 94)</h2>
+      <p>From <code>coverage/manifest.json</code> — honest status with exact engine boundaries (<code>0</code> missing items):</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>Area</th><th>Current Status</th></tr></thead>
+          <tbody>
+            <tr><td><code>layout.display-inline-contents</code></td><td>Layout &amp; Display</td><td><span class="pill pill--warn">partial</span> <code>contents</code>, <code>flow-root</code>, and <code>inline-block</code> work; <code>DisplayMode::Inline</code> maps to shrink-to-fit block (no cross-sibling inline line-box flow in <code>taffy 0.17.0</code>).</td></tr>
+            <tr><td><code>typo.list-hyphens-stretch</code></td><td>Typography &amp; Text</td><td><span class="pill pill--warn">partial</span> List markers and <code>font-stretch</code> work; <code>apply_hyphens</code> handles soft hyphens (<code>U+00AD</code>) + break-word without bundling a syllabification dictionary.</td></tr>
+            <tr><td><code>bg.image-size-pos-repeat</code></td><td>Backgrounds &amp; Borders</td><td><span class="pill pill--warn">partial</span> Local files &amp; <code>data:</code> URIs render on CPU + GPU (incl. <code>origin</code>, <code>Space</code>/<code>Round</code>/<code>Fixed</code>, and <code>bg_blend_mode</code> on <code>BackgroundImage</code>); remote <code>http(s)://</code> fetching is intentionally skipped for offline/DoS safety.</td></tr>
+            <tr><td><code>fx.blend-modes</code></td><td>Effects &amp; Filters</td><td><span class="pill pill--warn">partial</span> All 12 separable, 4 non-separable, and <code>plus-darker</code>/<code>lighter</code> work on CPU &amp; GPU WGSL (incl. <code>FillGradient</code> &amp; <code>BackgroundImage</code> <code>bg_blend_mode</code>); <code>DrawCommand::FillRect</code> does not yet carry <code>blend_mode</code>.</td></tr>
+            <tr><td><code>fx.mask-geometry-props</code></td><td>Effects &amp; Filters</td><td><span class="pill pill--warn">partial</span> GPU <code>MaskGeomPass</code> honors mask size/position/repeat/mode/composite; <code>vello_gpu</code> <code>DestIn</code> blends alpha in sRGB (~26) vs CPU linear light (~92) on <code>MaskComposite::Subtract</code> gradients.</td></tr>
+            <tr><td><code>motion.will-change</code></td><td>Motion &amp; Transforms</td><td><span class="pill pill--warn">partial</span> Parsed into <code>ComputedStyle::will_change</code>; does not yet alter <code>vello_gpu</code> layer promotion or tiling.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="glass section" id="excluded">
+      <h2>Intentionally Excluded Areas (7)</h2>
+      <p>Browser-only or legacy layout features intentionally left out to keep <code>rsswind</code> lean for native GPU UI:</p>
+      <ul>
+        <li><strong>JS DOM / Browser APIs</strong> — no JavaScript runtime, DOM, <code>fetch</code>, cookies, or History API.</li>
+        <li><strong>Legacy Floats &amp; Clear</strong> — replaced by Flex and Grid layout.</li>
+        <li><strong>Legacy CSS Tables</strong> — <code>border-collapse</code> and <code>table-layout</code> replaced by Flex/Grid.</li>
+        <li><strong>Multi-column &amp; <code>break-*</code></strong> — newspaper fragmentation flow out of scope.</li>
+        <li><strong>Writing Modes &amp; Vertical Text</strong> — vertical script flow out of scope.</li>
+        <li><strong>Print &amp; Paged Media (<code>@page</code>)</strong> — interactive screen UI engine without print pagination.</li>
+        <li><strong><code>@counter-style</code> &amp; CSS Houdini</strong> — <code>@font-palette-values</code> and <code>paint()</code> worklets out of scope.</li>
+      </ul>
+    </section>
+
+    <div class="pager">
+      <a href="subcrates.html">← Subcrates &amp; Examples</a>
+      <a href="index.html">Back to Overview →</a>
+    </div>
+
+    <footer class="footer">
+      <span>rsswind · API &amp; Coverage Map</span>
+      <a href="https://docs.rs/rsswind">docs.rs/rsswind ↗</a>
+    </footer>
+  </main>
+
+  <nav class="toc" aria-label="On this page">
+    <div class="nav-label">On this page</div>
+    <div class="toc-list">
+      <a class="toc-link" href="#api-explorer">API Explorer</a>
+      <a class="toc-link" href="#modules">Public Modules</a>
+      <a class="toc-link" href="#partial">Partial Items (6)</a>
+      <a class="toc-link" href="#excluded">Excluded Areas (7)</a>
+    </div>
+  </nav>
+</div>
+
+<dialog class="search-dialog" data-search-dialog aria-label="Search documentation">
+  <input class="search-input" type="search" data-search-input placeholder="Search modules, APIs, features, macros…" autocomplete="off">
+  <div class="search-results" data-search-results></div>
+</dialog>
+</body>
+</html>

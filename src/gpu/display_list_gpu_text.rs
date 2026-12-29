@@ -5,11 +5,12 @@ use vello_gpu::kurbo::Affine;
 use vello_gpu::{Resources, Scene};
 
 use super::display_list_gpu_helpers::{to_alpha_color, to_kurbo_rect};
-use super::display_list_gpu_stroke::{stroke_for_style, wavy_segment_path};
+use super::display_list_gpu_stroke::stroke_for_style;
+use super::display_list_gpu_text_deco::{rasterize_skip_alpha, stroke_deco_segments};
 use super::text_cache::{CachedLineSpan, GpuTextCache};
 use crate::ir::{
-    LineStyle, Rect, TEXT_DECO_LINE_THROUGH, TEXT_DECO_OVERLINE, TEXT_DECO_UNDERLINE, TextAlign,
-    TextStyle, WhiteSpace,
+    Rect, TEXT_DECO_LINE_THROUGH, TEXT_DECO_OVERLINE, TEXT_DECO_UNDERLINE, TextAlign, TextStyle,
+    WhiteSpace,
 };
 
 pub(super) fn with_clip(scene: &mut Scene, clip: Option<Rect>, f: impl FnOnce(&mut Scene)) {
@@ -67,7 +68,16 @@ pub(super) fn encode_text_run(
     scene.set_paint(to_alpha_color(style.color));
     emit_cached_glyph_runs(scene, resources, &cached.runs);
     if style.decoration_line != 0 {
-        emit_text_decorations(scene, bounds, ox, oy, style, &cached.line_spans, current_transform);
+        emit_text_decorations(
+            scene,
+            bounds,
+            ox,
+            oy,
+            style,
+            &cached.line_spans,
+            current_transform,
+            style.decoration_skip_ink.then_some((cached.eff_scale, cached.runs.as_slice())),
+        );
     }
     scene.set_transform(current_transform);
     scene.pop_clip();
@@ -141,6 +151,7 @@ pub(super) fn encode_text_shadows(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_text_decorations(
     scene: &mut Scene,
     bounds: Rect,
@@ -149,17 +160,26 @@ pub(super) fn emit_text_decorations(
     style: &TextStyle,
     lines: &[CachedLineSpan],
     current_transform: Affine,
+    skip_runs: Option<(f32, &[super::text_cache::CachedGlyphRun])>,
 ) {
     let color = style.decoration_color.unwrap_or(style.color);
     if color.a <= 0.0 {
         return;
     }
+    let first = lines.first();
     let thickness = if style.decoration_thickness_from_font {
-        (style.font_size / 14.0).max(1.0)
+        first
+            .filter(|m| m.underline_size > 0.1)
+            .map_or_else(|| (style.font_size / 14.0).max(1.0), |m| m.underline_size.max(1.0))
     } else {
         style.decoration_thickness.unwrap_or((style.font_size / 14.0).max(1.0))
     };
-    let offset = style.decoration_offset.unwrap_or((style.font_size * 0.14).max(1.0));
+    let offset = style.decoration_offset.unwrap_or_else(|| {
+        first
+            .filter(|m| m.underline_offset > 0.1)
+            .map_or_else(|| (style.font_size * 0.14).max(1.0), |m| m.underline_offset.max(1.0))
+    });
+    let skip_mask = skip_runs.and_then(|(s, r)| rasterize_skip_alpha(bounds, ox, oy, s, r));
     scene.set_transform(current_transform);
     scene.set_paint(to_alpha_color(color));
     scene.set_stroke(stroke_for_style(thickness, style.decoration_style));
@@ -175,29 +195,33 @@ pub(super) fn emit_text_decorations(
             (TEXT_DECO_LINE_THROUGH, base_y - line.line_h * 0.30),
             (TEXT_DECO_OVERLINE, base_y - line.line_h * 0.78),
         ] {
-            if style.decoration_line & bit != 0 {
-                let yf = f64::from(y);
-                match style.decoration_style {
-                    LineStyle::Wavy => {
-                        scene.stroke_path(&wavy_segment_path(x0, x1, yf, f64::from(thickness)));
-                    }
-                    LineStyle::Double => {
-                        let gap = (f64::from(thickness) * 0.9).max(1.2);
-                        for dy in [-gap * 0.5, gap * 0.5] {
-                            let mut path = vello_gpu::kurbo::BezPath::new();
-                            path.move_to((x0, yf + dy));
-                            path.line_to((x1, yf + dy));
-                            scene.stroke_path(&path);
-                        }
-                    }
-                    _ => {
-                        let mut path = vello_gpu::kurbo::BezPath::new();
-                        path.move_to((x0, yf));
-                        path.line_to((x1, yf));
-                        scene.stroke_path(&path);
-                    }
-                }
+            if style.decoration_line & bit == 0 {
+                continue;
             }
+            let segs = if bit == TEXT_DECO_UNDERLINE
+                && let Some((ref alpha, mw, mh)) = skip_mask
+            {
+                let span_h = (thickness * 1.5).max(2.0);
+                #[allow(clippy::cast_possible_truncation)]
+                let mask =
+                    (alpha.as_slice(), bounds.x.floor() as i32, bounds.y.floor() as i32, mw, mh);
+                crate::paint::compute_skip_ink_segments(
+                    bounds.x + ox + line.x0,
+                    line.x1 - line.x0,
+                    y,
+                    span_h,
+                    mask,
+                )
+            } else {
+                vec![(bounds.x + ox + line.x0, bounds.x + ox + line.x1)]
+            };
+            stroke_deco_segments(
+                scene,
+                &segs,
+                f64::from(y),
+                f64::from(thickness),
+                style.decoration_style,
+            );
         }
     }
 }

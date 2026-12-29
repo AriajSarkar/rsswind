@@ -5,8 +5,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::anim::AnimationScheduler;
-use crate::css::{Declaration, MediaEnv, RuleIndex, Stylesheet};
-use crate::ir::{ComputedStyle, CursorKind, Diagnostic, NodeId, ResolvedNode, StackingItem};
+use crate::css::{MediaEnv, RuleIndex, Stylesheet};
+use crate::ir::{CursorKind, Diagnostic, NodeId, ResolvedNode, StackingItem};
 use crate::layout::LayoutTree;
 use crate::paint::DisplayList;
 
@@ -24,14 +24,6 @@ pub struct FrameStats {
     pub dl_ms: f32,
     pub node_count: usize,
     pub stylesheet_rebuilt: bool,
-}
-
-/// Cached resolved style + custom properties reused across unchanged layout frames.
-#[derive(Debug, Clone)]
-pub(super) struct CachedNodeStyle {
-    pub(super) style: ComputedStyle,
-    pub(super) vars: Arc<BTreeMap<String, String>>,
-    pub(super) diagnostics: Vec<Diagnostic>,
 }
 
 /// Display-independent UI runtime suitable for headless tests and platform shells.
@@ -65,9 +57,11 @@ pub struct AppState {
     pub(super) cached_classes_sig: Vec<String>,
     pub(super) root_classes_dirty: bool,
     pub(super) cached_has_sibling_comb: bool,
-    pub(super) inline_decl_cache: HashMap<String, Vec<Declaration>>,
+    pub(super) cached_has_descendant_pseudo: bool,
+    pub(super) cached_has_exact_nth: bool,
+    pub(super) inline_decl_cache: super::runtime_cache::InlineDeclCache,
     pub(super) style_cache_dirty: bool,
-    pub(super) node_style_cache: HashMap<NodeId, CachedNodeStyle>,
+    pub(super) style_cache: super::runtime_cache::StyleCache,
     pub(super) style_cache_epoch: u64,
     pub(super) cached_style_epoch: u64,
     pub(super) path_id_scratch: Vec<NodeId>,
@@ -154,9 +148,11 @@ impl AppState {
             cached_classes_sig: Vec::new(),
             root_classes_dirty: true,
             cached_has_sibling_comb: false,
-            inline_decl_cache: HashMap::new(),
+            cached_has_descendant_pseudo: false,
+            cached_has_exact_nth: false,
+            inline_decl_cache: super::runtime_cache::InlineDeclCache::default(),
             style_cache_dirty: true,
-            node_style_cache: HashMap::new(),
+            style_cache: super::runtime_cache::StyleCache::default(),
             style_cache_epoch: 1,
             cached_style_epoch: 0,
             path_id_scratch: Vec::new(),
