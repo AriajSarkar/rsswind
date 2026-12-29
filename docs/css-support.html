@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CSS Properties &amp; At-Rules — rsswind</title>
+  <meta name="description" content="Exact CSS at-rules, properties, selectors, pseudo-classes, color functions, and boundaries implemented in rsswind.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/layout.css">
+  <link rel="stylesheet" href="assets/components.css">
+  <link rel="stylesheet" href="assets/dynamic.css">
+  <script src="assets/search-index.js" defer></script>
+  <script src="assets/site.js" defer></script>
+  <script src="assets/dynamic.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-left">
+    <button class="icon-btn menu-btn" type="button" data-menu-toggle aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14c2-4 5-5 8-2s6 2 8-2"/><path d="M4 18c2-4 5-5 8-2s6 2 8-2" opacity=".65"/></svg></span>
+      <span>rsswind</span>
+    </a>
+    <select class="version-select tabular" data-version-select aria-label="Documentation version"><option value="">Latest</option></select>
+  </div>
+  <div class="topbar-right">
+    <button class="search-btn" type="button" data-search-open aria-label="Search documentation">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Search docs</span><kbd>Ctrl K</kbd>
+    </button>
+    <button class="icon-btn" type="button" data-theme-toggle aria-label="Theme: system" title="Cycle theme: System / Light / Dark">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <a class="icon-btn" href="https://github.com/AriajSarkar/rsswind" aria-label="GitHub repository">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.5 9.5 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+    </a>
+  </div>
+</header>
+<div class="drawer-backdrop" data-drawer-backdrop></div>
+
+<div class="shell">
+  <aside class="sidebar" id="sidebar" data-sidebar aria-label="Documentation">
+    <div class="nav-group"><div class="nav-label">Start</div>
+      <a class="nav-link" href="index.html">Overview</a>
+      <a class="nav-link" href="getting-started.html">Getting Started</a>
+      <a class="nav-link" href="guides.html">Recipes &amp; Guides</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Core Engine</div>
+      <a class="nav-link" href="styling.html">Styling &amp; ThemeSheet</a>
+      <a class="nav-link" href="utilities.html">Supported Utilities</a>
+      <a class="nav-link" href="css-support.html" aria-current="page">CSS Properties &amp; At-Rules</a>
+      <a class="nav-link" href="ui-runtime.html">UI Runtime &amp; Widgets</a>
+      <a class="nav-link" href="rendering-gpu.html">Layout, GPU &amp; Shell</a>
+    </div>
+    <div class="nav-group"><div class="nav-label">Ecosystem</div>
+      <a class="nav-link" href="subcrates.html">Subcrates &amp; Examples</a>
+      <a class="nav-link" href="api-reference.html">API &amp; Coverage Map</a>
+      <a class="nav-link" href="llms.txt">LLM Index ↗</a>
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    <section class="glass page-header reveal">
+      <span class="eyebrow">Core Engine · parser, selector, media, color &amp; tw_map</span>
+      <h1>CSS Properties &amp; At-Rules</h1>
+      <p>Scannable inventory of the CSS syntax parsed and mapped into <code>ComputedStyle</code> by <code>rsswind</code>. Unsupported properties emit explicit <code>Diagnostic</code> entries instead of failing silently.</p>
+    </section>
+
+    <section class="glass section reveal delay-1" id="at-rules">
+      <h2>At-Rules</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>At-Rule</th><th>Status</th><th>Details</th></tr></thead>
+          <tbody>
+            <tr><td><code>@theme</code></td><td><span class="pill pill--ok">supported</span></td><td>Bare or with <code>inline</code>, <code>static</code>, or <code>reference</code>; registers custom property tokens.</td></tr>
+            <tr><td><code>@layer</code></td><td><span class="pill pill--ok">supported</span></td><td>Declaration order (<code>@layer a, b, c;</code>) and nested rule blocks.</td></tr>
+            <tr><td><code>@import</code></td><td><span class="pill pill--ok">supported</span></td><td>Recursive local relative imports with cycle detection in <code>parse_stylesheet_file</code> / <code>Stylesheet::from_file</code>.</td></tr>
+            <tr><td><code>@media</code></td><td><span class="pill pill--ok">supported</span></td><td><code>and</code> / <code>or</code> / <code>not</code>, range syntax (<code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>=</code>), <code>all</code>/<code>screen</code> (<code>print</code> is false), <code>width</code>, <code>height</code>, <code>inline-size</code>, <code>block-size</code>, <code>min-*</code>, <code>max-*</code>, <code>orientation</code>, <code>hover</code>, <code>any-hover</code>, <code>pointer</code>, <code>any-pointer</code>, <code>prefers-color-scheme</code>, <code>prefers-reduced-motion</code>.</td></tr>
+            <tr><td><code>@container</code></td><td><span class="pill pill--ok">supported</span></td><td>Optional container name; evaluates against nearest matching ancestor <code>ContainerScope</code> using size features and range syntax.</td></tr>
+            <tr><td><code>@custom-variant</code></td><td><span class="pill pill--ok">supported</span></td><td><code>@custom-variant &lt;name&gt; (&lt;template&gt;)</code> expanding <code>&amp;</code> in selectors.</td></tr>
+            <tr><td><code>@property</code></td><td><span class="pill pill--ok">supported</span></td><td>Requires <code>--</code> prefix; reads <code>syntax</code>, <code>inherits</code>, and <code>initial-value</code>.</td></tr>
+            <tr><td><code>@keyframes</code></td><td><span class="pill pill--ok">supported</span></td><td>Named stop blocks parsed into <code>KeyframesRule</code> / <code>KeyframeStop</code>.</td></tr>
+            <tr><td><code>@starting-style</code></td><td><span class="pill pill--ok">supported</span></td><td>Marks nested rules as mount-entry starting styles for transitions.</td></tr>
+            <tr><td><code>@supports</code></td><td><span class="pill pill--ok">supported</span></td><td>Evaluates <code>and</code> / <code>or</code> / <code>not</code> by testing declarations directly against <code>apply_declaration</code>.</td></tr>
+            <tr><td><code>@charset</code>, <code>@namespace</code>, <code>@font-face</code>, <code>@scope</code>, <code>@view-transition</code>, <code>@position-try</code></td><td><span class="pill">skipped</span></td><td>Parsed non-fatally and ignored so real-world stylesheets continue parsing cleanly.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="glass section" id="properties">
+      <h2>Mapped CSS Properties</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Group</th><th>Properties Accepted in <code>tw_map*.rs</code></th></tr></thead>
+          <tbody>
+            <tr><td>Layout, Flex &amp; Grid</td><td><code>display</code>, <code>flex</code>, <code>flex-direction</code>, <code>flex-wrap</code>, <code>flex-grow</code>, <code>flex-shrink</code>, <code>flex-basis</code>, <code>order</code>, <code>align-items</code>, <code>align-self</code>, <code>align-content</code>, <code>justify-content</code>, <code>justify-items</code>, <code>justify-self</code>, <code>place-items</code>, <code>place-content</code>, <code>place-self</code>, <code>grid-template-columns</code>, <code>grid-template-rows</code>, <code>grid-auto-flow</code>, <code>grid-auto-columns</code>, <code>grid-auto-rows</code>, <code>grid-column</code>, <code>grid-column-start</code>, <code>grid-column-end</code>, <code>grid-row</code>, <code>grid-row-start</code>, <code>grid-row-end</code>, <code>gap</code>, <code>row-gap</code>, <code>column-gap</code>, <code>position</code>, <code>top</code>, <code>right</code>, <code>bottom</code>, <code>left</code>, <code>inset</code>, <code>inset-inline</code>, <code>inset-inline-start</code>, <code>inset-inline-end</code>, <code>inset-block</code>, <code>inset-block-start</code>, <code>inset-block-end</code>, <code>z-index</code>, <code>isolation</code>, <code>container</code>, <code>container-type</code>, <code>container-name</code>, <code>visibility</code></td></tr>
+            <tr><td>Sizing &amp; Spacing</td><td><code>box-sizing</code>, <code>aspect-ratio</code>, <code>width</code>, <code>inline-size</code>, <code>height</code>, <code>block-size</code>, <code>min-width</code>, <code>min-inline-size</code>, <code>min-height</code>, <code>min-block-size</code>, <code>max-width</code>, <code>max-inline-size</code>, <code>max-height</code>, <code>max-block-size</code>, <code>padding</code>, <code>padding-{top,right,bottom,left}</code>, <code>padding-{inline,block}{,-start,-end}</code>, <code>margin</code>, <code>margin-{top,right,bottom,left}</code>, <code>margin-{inline,block}{,-start,-end}</code>, <code>interpolate-size</code>, <code>field-sizing</code>, <code>zoom</code></td></tr>
+            <tr><td>Borders, Outlines &amp; Backgrounds</td><td><code>border</code>, <code>border-{width,style,color}</code>, <code>border-{top,right,bottom,left,inline-start,inline-end,block-start,block-end}</code> (+ <code>-{width,style,color}</code>), <code>border-radius</code>, <code>border-{top-left,top-right,bottom-right,bottom-left}-radius</code>, <code>outline</code>, <code>outline-{width,style,color,offset}</code>, <code>background</code>, <code>background-color</code>, <code>background-image</code>, <code>background-clip</code>, <code>background-size</code>, <code>background-position</code>, <code>background-repeat</code>, <code>background-origin</code>, <code>background-attachment</code>, <code>background-blend-mode</code>, <code>object-fit</code>, <code>object-position</code>, <code>fill</code>, <code>stroke</code>, <code>stroke-width</code></td></tr>
+            <tr><td>Typography &amp; Lists</td><td><code>color</code>, <code>font-size</code>, <code>font-weight</code>, <code>font-style</code>, <code>font-family</code>, <code>font-stretch</code>, <code>font-feature-settings</code>, <code>font-variant-numeric</code>, <code>line-height</code>, <code>letter-spacing</code>, <code>text-align</code>, <code>text-transform</code>, <code>text-indent</code>, <code>text-overflow</code>, <code>text-wrap</code>, <code>text-decoration</code>, <code>text-decoration-{line,style,color,thickness,skip-ink}</code>, <code>text-underline-offset</code>, <code>text-box-trim</code>, <code>text-box-edge</code>, <code>text-shadow</code>, <code>white-space</code>, <code>word-break</code>, <code>overflow-wrap</code>, <code>line-clamp</code>, <code>-webkit-line-clamp</code>, <code>tab-size</code>, <code>vertical-align</code>, <code>list-style-type</code>, <code>list-style-position</code>, <code>hyphens</code>, <code>-webkit-hyphens</code></td></tr>
+            <tr><td>Effects, Filters &amp; Masks</td><td><code>opacity</code>, <code>box-shadow</code>, <code>filter</code>, <code>backdrop-filter</code>, <code>mix-blend-mode</code>, <code>clip-path</code>, <code>mask</code>, <code>mask-image</code>, <code>mask-mode</code>, <code>mask-size</code>, <code>mask-position</code>, <code>mask-repeat</code>, <code>mask-origin</code>, <code>mask-clip</code>, <code>mask-composite</code>, <code>color-scheme</code>, <code>caret-color</code>, <code>accent-color</code>, <code>appearance</code>, <code>-webkit-appearance</code>, <code>forced-color-adjust</code></td></tr>
+            <tr><td>Transforms &amp; Motion</td><td><code>transform</code>, <code>transform-origin</code>, <code>perspective</code>, <code>perspective-origin</code>, <code>transition</code>, <code>transition-{property,duration,delay,timing-function}</code>, <code>animation</code>, <code>animation-{name,duration,delay,timing-function,iteration-count,direction,fill-mode,play-state}</code>, <code>will-change</code></td></tr>
+            <tr><td>Scroll &amp; Interaction</td><td><code>overflow</code>, <code>overflow-x</code>, <code>overflow-y</code>, <code>scrollbar-width</code>, <code>scrollbar-color</code>, <code>scrollbar-gutter</code>, <code>overscroll-behavior</code>, <code>overscroll-behavior-x</code>, <code>overscroll-behavior-y</code>, <code>scroll-behavior</code>, <code>scroll-snap-type</code>, <code>scroll-snap-align</code>, <code>cursor</code>, <code>user-select</code>, <code>pointer-events</code>, <code>resize</code></td></tr>
+            <tr><td>Accepted No-Ops</td><td><code>border-collapse</code>, <code>table-layout</code>, <code>-webkit-font-smoothing</code>, <code>transition-behavior</code> (ignored without emitting unsupported diagnostics)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-size:0.86rem;">Internal custom properties <code>--tw-ring-{width,color,offset-width,offset-color,inset}</code>, <code>--tw-shadow-color</code>, and <code>--tw-inset-shadow-color</code> map Tailwind ring/shadow utilities into dedicated IR fields.</p>
+    </section>
+
+    <section class="glass section" id="selectors-colors">
+      <h2>Selectors, Pseudo-Elements &amp; Color Functions</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Selectors &amp; Combinators</h3>
+          <p>Type, <code>*</code>, <code>.class</code>, <code>#id</code>, <code>[attr]</code>, descendant (space), <code>&gt;</code>, <code>+</code>, <code>~</code>, comma lists, and CSS Selectors 4 specificity.</p>
+          <p style="font-size:0.86rem;"><strong>Pseudo-classes:</strong> <code>:hover</code>, <code>:focus</code>, <code>:focus-within</code>, <code>:focus-visible</code>, <code>:active</code>, <code>:disabled</code>, <code>:enabled</code>, <code>:checked</code>, <code>:indeterminate</code>, <code>:open</code>, <code>:required</code>, <code>:invalid</code>, <code>:valid</code>, <code>:read-only</code>, <code>:root</code>, <code>:empty</code>, <code>:placeholder-shown</code>, <code>:first-child</code>, <code>:last-child</code>, <code>:only-child</code>, <code>:first-of-type</code>, <code>:last-of-type</code>, <code>:only-of-type</code>, <code>:nth-child()</code>, <code>:nth-last-child()</code>, <code>:nth-of-type()</code>, <code>:nth-last-of-type()</code>, <code>:dir(ltr|rtl)</code>, <code>:where()</code> (0 specificity), <code>:is()</code>, <code>:not()</code>, <code>:has()</code> (descendants).</p>
+          <p style="font-size:0.86rem;"><strong>Pseudo-elements:</strong> <code>::before</code>, <code>::after</code> (<code>content</code>), <code>::selection</code>, <code>::-webkit-scrollbar</code>, <code>::-webkit-scrollbar-thumb</code> (+ <code>:hover</code>), <code>::-webkit-scrollbar-track</code>.</p>
+        </div>
+        <div class="card">
+          <h3>Color Syntax &amp; Units</h3>
+          <p><strong>Colors:</strong> hex (<code>#rgb</code>/<code>#rgba</code>/<code>#rrggbb</code>/<code>#rrggbbaa</code>), 148 CSS Color 4 named colors, <code>transparent</code>, <code>currentColor</code>, <code>rgb()</code>/<code>rgba()</code>, <code>hsl()</code>/<code>hsla()</code>, <code>hwb()</code>, <code>lab()</code>, <code>lch()</code>, <code>oklab()</code>, <code>oklch()</code>, <code>color(display-p3|srgb|srgb-linear ...)</code>, <code>color-mix()</code> (<code>srgb</code>, <code>srgb-linear</code>, <code>oklab</code>, <code>oklch</code>, <code>display-p3</code>, <code>hsl</code>, <code>hwb</code>, <code>lab</code>, <code>lch</code> + hue arcs), <code>light-dark()</code>, relative colors (<code>rgb</code>/<code>hsl</code>/<code>oklab</code>/<code>oklch</code> <code>from ...</code> with <code>calc()</code>), and cycle-guarded <code>var()</code>.</p>
+          <p style="font-size:0.86rem;"><strong>Gradients:</strong> <code>linear-gradient()</code>, <code>radial-gradient()</code>, <code>conic-gradient()</code>, repeating variants, and hue-arc interpolation.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="glass section" id="boundaries">
+      <h2>Partial &amp; Excluded Areas</h2>
+      <p>Browser-only or legacy features (JS DOM, floats/clear, legacy CSS tables, multi-column/<code>break-*</code>, writing modes, <code>@page</code>, <code>@counter-style</code>/Houdini) are intentionally excluded. See the exact 6 partial items and 7 excluded areas in <a href="api-reference.html#partial">API &amp; Coverage Map → Partial Items</a> and <a href="api-reference.html#excluded">Excluded Areas</a>.</p>
+    </section>
+
+    <div class="pager">
+      <a href="utilities.html">← Supported Utilities</a>
+      <a href="ui-runtime.html">UI Runtime &amp; Widgets →</a>
+    </div>
+
+    <footer class="footer">
+      <span>rsswind · CSS Properties &amp; At-Rules</span>
+      <a href="ui-runtime.html">Next: UI Runtime &amp; Widgets →</a>
+    </footer>
+  </main>
+
+  <nav class="toc" aria-label="On this page">
+    <div class="nav-label">On this page</div>
+    <div class="toc-list">
+      <a class="toc-link" href="#at-rules">At-Rules</a>
+      <a class="toc-link" href="#properties">CSS Properties</a>
+      <a class="toc-link" href="#selectors-colors">Selectors &amp; Colors</a>
+      <a class="toc-link" href="#boundaries">Partial &amp; Excluded</a>
+    </div>
+  </nav>
+</div>
+
+<dialog class="search-dialog" data-search-dialog aria-label="Search documentation">
+  <input class="search-input" type="search" data-search-input placeholder="Search modules, APIs, features, macros…" autocomplete="off">
+  <div class="search-results" data-search-results></div>
+</dialog>
+</body>
+</html>

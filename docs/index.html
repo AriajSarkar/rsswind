@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rsswind — Direct GPU CSS &amp; Tailwind v4 UI Engine for Rust</title>
+  <meta name="description" content="Direct GPU-rendered CSS and Tailwind CSS v4 UI engine for Rust with zero WebView, zero HTML DOM, and zero JS runtime.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="assets/tokens.css">
+  <link rel="stylesheet" href="assets/layout.css">
+  <link rel="stylesheet" href="assets/components.css">
+  <link rel="stylesheet" href="assets/dynamic.css">
+  <script src="assets/search-index.js" defer></script>
+  <script src="assets/site.js" defer></script>
+  <script src="assets/dynamic.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-left">
+    <button class="icon-btn menu-btn" type="button" data-menu-toggle aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14c2-4 5-5 8-2s6 2 8-2"/><path d="M4 18c2-4 5-5 8-2s6 2 8-2" opacity=".65"/></svg>
+      </span>
+      <span>rsswind</span>
+    </a>
+    <select class="version-select tabular" data-version-select aria-label="Documentation version"><option value="">Latest</option></select>
+  </div>
+  <div class="topbar-right">
+    <button class="search-btn" type="button" data-search-open aria-label="Search documentation">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Search docs</span>
+      <kbd>Ctrl K</kbd>
+    </button>
+    <button class="icon-btn" type="button" data-theme-toggle aria-label="Theme: system" title="Cycle theme: System / Light / Dark">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    </button>
+    <a class="icon-btn" href="https://github.com/AriajSarkar/rsswind" aria-label="GitHub repository">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.5 9.5 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+    </a>
+  </div>
+</header>
+<div class="drawer-backdrop" data-drawer-backdrop></div>
+
+<div class="shell shell--landing">
+  <aside class="sidebar" id="sidebar" data-sidebar aria-label="Documentation">
+    <div class="nav-group">
+      <div class="nav-label">Start</div>
+      <a class="nav-link" href="index.html" aria-current="page">Overview</a>
+      <a class="nav-link" href="getting-started.html">Getting Started</a>
+      <a class="nav-link" href="guides.html">Recipes &amp; Guides</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Core Engine</div>
+      <a class="nav-link" href="styling.html">Styling &amp; ThemeSheet</a>
+      <a class="nav-link" href="utilities.html">Supported Utilities</a>
+      <a class="nav-link" href="css-support.html">CSS Properties &amp; At-Rules</a>
+      <a class="nav-link" href="ui-runtime.html">UI Runtime &amp; Widgets</a>
+      <a class="nav-link" href="rendering-gpu.html">Layout, GPU &amp; Shell</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Ecosystem</div>
+      <a class="nav-link" href="subcrates.html">Subcrates &amp; Examples</a>
+      <a class="nav-link" href="api-reference.html">API &amp; Coverage Map</a>
+      <a class="nav-link" href="llms.txt">LLM Index</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Links</div>
+      <a class="nav-link" href="https://crates.io/crates/rsswind">crates.io ↗</a>
+      <a class="nav-link" href="https://docs.rs/rsswind">docs.rs ↗</a>
+    </div>
+  </aside>
+
+  <main class="main" id="main" data-coverage-root>
+    <section class="glass hero reveal">
+      <span class="pill">MIT OR Apache-2.0 · Rust Edition 2024 · MSRV 1.96</span>
+      <h1>Direct GPU Tailwind v4 UI for Rust.</h1>
+      <p class="hero-lead">
+        Author native desktop interfaces with real CSS and Tailwind CSS v4 utilities,
+        laid out by <code>taffy</code> + <code>parley</code> and rasterized straight to
+        <code>vello_cpu</code> or <code>vello_gpu</code> / <code>wgpu</code>. Zero WebView,
+        zero HTML DOM, zero Node runtime.
+      </p>
+      <div class="hero-actions">
+        <a class="btn-primary" href="getting-started.html">Get started</a>
+        <a class="btn-glass" href="api-reference.html">Explore API &amp; coverage</a>
+        <a class="btn-glass" href="subcrates.html">Subcrates &amp; pilots</a>
+      </div>
+    </section>
+
+    <section class="bento">
+      <div class="metric span-3 reveal delay-1">
+        <div class="metric-val tabular" data-cov-total>88 / 94</div>
+        <div class="metric-lbl" data-cov-pct>Canonical coverage verified (94%)</div>
+      </div>
+      <div class="metric span-3 reveal delay-1">
+        <div class="metric-val tabular">4 MiB</div>
+        <div class="metric-lbl">SharedTextCache &amp; StyleCache cap</div>
+      </div>
+      <div class="metric span-3 reveal delay-2">
+        <div class="metric-val tabular">0–1 KiB</div>
+        <div class="metric-lbl">1,000-frame CPU Pss drift</div>
+      </div>
+      <div class="metric span-3 reveal delay-2">
+        <div class="metric-val tabular">0–1 MiB</div>
+        <div class="metric-lbl">1,000-frame Intel GPU Pss drift</div>
+      </div>
+    </section>
+
+    <section class="bento">
+      <article class="glass span-8 reveal delay-2">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+          <h2>Canonical Coverage</h2>
+          <span class="pill pill--ok tabular" data-cov-summary>82 / 88 features · 6 / 6 milestones · 0 missing</span>
+        </div>
+        <p style="font-size:0.86rem;margin-bottom:14px;">
+          Tracked in <code>coverage/manifest.json</code> (82 / 88 features verified, 6 / 6 milestones complete).
+          Six items remain <code>partial</code>; seven browser-only areas are intentionally excluded.
+        </p>
+        <div style="display:grid;gap:9px;" data-cov-bars>
+          <div class="cov-row"><span>Layout &amp; Display</span><div class="cov-track"><div class="cov-fill" style="width:90%"></div></div><span class="cov-count tabular">9 / 10</span></div>
+          <div class="cov-row"><span>Flex &amp; Grid</span><div class="cov-track"><div class="cov-fill cov-fill--ok" style="width:100%"></div></div><span class="cov-count tabular">8 / 8</span></div>
+          <div class="cov-row"><span>Spacing &amp; Sizing</span><div class="cov-track"><div class="cov-fill cov-fill--ok" style="width:100%"></div></div><span class="cov-count tabular">5 / 5</span></div>
+          <div class="cov-row"><span>Typography &amp; Text</span><div class="cov-track"><div class="cov-fill" style="width:87.5%"></div></div><span class="cov-count tabular">7 / 8</span></div>
+          <div class="cov-row"><span>Backgrounds &amp; Borders</span><div class="cov-track"><div class="cov-fill" style="width:85.7%"></div></div><span class="cov-count tabular">6 / 7</span></div>
+          <div class="cov-row"><span>Effects &amp; Filters</span><div class="cov-track"><div class="cov-fill" style="width:75%"></div></div><span class="cov-count tabular">6 / 8</span></div>
+          <div class="cov-row"><span>Colors &amp; Gradients</span><div class="cov-track"><div class="cov-fill cov-fill--ok" style="width:100%"></div></div><span class="cov-count tabular">6 / 6</span></div>
+          <div class="cov-row"><span>Motion &amp; Transforms</span><div class="cov-track"><div class="cov-fill" style="width:83.3%"></div></div><span class="cov-count tabular">5 / 6</span></div>
+          <div class="cov-row"><span>Selectors &amp; Variants</span><div class="cov-track"><div class="cov-fill cov-fill--ok" style="width:100%"></div></div><span class="cov-count tabular">7 / 7</span></div>
+          <div class="cov-row"><span>Scrollbars &amp; Interactivity</span><div class="cov-track"><div class="cov-fill cov-fill--ok" style="width:100%"></div></div><span class="cov-count tabular">4 / 4</span></div>
+          <div class="cov-row"><span>UI Runtime &amp; Input</span><div class="cov-track"><div class="cov-fill cov-fill--ok" style="width:100%"></div></div><span class="cov-count tabular">6 / 6</span></div>
+          <div class="cov-row"><span>GPU Rendering &amp; Parity</span><div class="cov-track"><div class="cov-fill cov-fill--ok" style="width:100%"></div></div><span class="cov-count tabular">4 / 4</span></div>
+          <div class="cov-row"><span>Shell, A11y &amp; Inspector</span><div class="cov-track"><div class="cov-fill cov-fill--ok" style="width:100%"></div></div><span class="cov-count tabular">4 / 4</span></div>
+          <div class="cov-row"><span>Direct .css &amp; DX</span><div class="cov-track"><div class="cov-fill cov-fill--ok" style="width:100%"></div></div><span class="cov-count tabular">5 / 5</span></div>
+        </div>
+      </article>
+
+      <article class="glass span-4 reveal delay-3" style="display:flex;flex-direction:column;gap:12px;">
+        <h2>Quick Example</h2>
+        <p style="font-size:0.86rem;">Minimal verified Tailwind-first tree compiled to a deterministic <code>Stylesheet</code>:</p>
+        <div class="code-wrap">
+          <div class="code-head"><span>rust</span><button class="copy-btn" type="button" data-copy>Copy</button></div>
+<pre><code><span class="k">use</span> rsswind::prelude::*;
+
+<span class="k">fn</span> <span class="f">main</span>() -&gt; <span class="t">Result</span>&lt;()&gt; {
+    <span class="k">let</span> root = <span class="m">ui!</span>(
+        div(<span class="s">"flex flex-col gap-3 p-5 rounded-xl bg-slate-900"</span>) {
+            h1(<span class="s">"System Monitor"</span>, <span class="s">"text-sm font-semibold text-white"</span>),
+            button(<span class="s">"Refresh"</span>, <span class="s">"px-3 py-1.5 rounded-lg bg-blue-600 text-white"</span>,
+                   id = <span class="s">"refresh"</span>, on_click = <span class="k">move</span> |_| {}),
+        }
+    );
+    <span class="k">let</span> sheet = <span class="t">ThemeSheet</span>::<span class="f">new</span>()
+        .<span class="f">color</span>(<span class="s">"accent"</span>, <span class="s">"oklch(0.64 0.21 255)"</span>)
+        .<span class="f">compile_for_tree</span>(&amp;root)?;
+    <span class="k">let mut</span> app = <span class="t">AppState</span>::<span class="f">new</span>(root, sheet);
+    <span class="k">let</span> _snap = app.<span class="f">layout_frame</span>(<span class="n">640.0</span>, <span class="n">400.0</span>, <span class="n">1.0</span>)?;
+    <span class="t">Ok</span>(())
+}</code></pre>
+        </div>
+      </article>
+    </section>
+
+    <section class="bento">
+      <a class="card span-4" href="styling.html" style="text-decoration:none">
+        <span class="pill">cssparser 0.38</span>
+        <h3>Real CSS &amp; Tailwind v4</h3>
+        <p>Load <code>.css</code> files with recursive <code>@import</code>, or author pure-Rust <code>ThemeSheet</code> design tokens, <code>oklch()</code>, <code>color-mix()</code>, <code>@container</code>, and <code>tw!</code> validation.</p>
+      </a>
+      <a class="card span-4" href="ui-runtime.html" style="text-decoration:none">
+        <span class="pill">taffy 0.17 · parley 0.14</span>
+        <h3>Lean Desktop Runtime</h3>
+        <p><code>AppState</code> ships incremental style/layout caching, 10k-row virtualization, <code>DataGridState</code>, context menus, tooltips, toast queues, DnD, IME, and undo/redo.</p>
+      </a>
+      <a class="card span-4" href="rendering-gpu.html" style="text-decoration:none">
+        <span class="pill">wgpu 30 · vello 0.5</span>
+        <h3>Hybrid-GPU Friendly</h3>
+        <p>Defaults to <code>LowPower</code> integrated GPUs, checks Linux PCI runtime power before touching a sleeping dGPU, caps every cache in bytes, and keeps idle redraw at 0% CPU.</p>
+      </a>
+    </section>
+
+    <footer class="footer">
+      <span>rsswind · Dual-licensed MIT OR Apache-2.0 · Zero-runtime static docs</span>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;">
+        <a href="getting-started.html">Getting Started</a>
+        <a href="api-reference.html">API Map</a>
+        <a href="https://github.com/AriajSarkar/rsswind">GitHub</a>
+      </div>
+    </footer>
+  </main>
+</div>
+
+<dialog class="search-dialog" data-search-dialog aria-label="Search documentation">
+  <input class="search-input" type="search" data-search-input placeholder="Search modules, APIs, features, macros…" autocomplete="off">
+  <div class="search-results" data-search-results></div>
+</dialog>
+</body>
+</html>

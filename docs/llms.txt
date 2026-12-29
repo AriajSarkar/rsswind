@@ -1,0 +1,32 @@
+# rsswind
+
+> Direct GPU-rendered CSS and Tailwind CSS v4 UI engine for Rust. Pure-Rust CSS parser/cascade (`cssparser 0.38.0`), modern color math (`color 0.3.3`), layout (`taffy 0.17.0` + `parley 0.14.0`), deterministic CPU rasterizer (`vello_cpu 0.5.0`), optional hardware GPU backend (`vello_gpu 0.5.0` on `wgpu 30.x`), and native desktop shell (`winit 0.30.13`, `accesskit 0.25.2`, `arboard 3.7.0`, `notify 9.0.1`). No HTML DOM, no JavaScript, no WebView, and no Servo `stylo`.
+
+Canonical coverage: **88/94 (94%)**, **82/88 features**, **6 partial**, **0 missing**, **6/6 milestones**, **7 excluded**. Check `Cargo.toml`, `assets/meta.json`, or `https://docs.rs/rsswind` for exact versioned API availability.
+
+## Critical Rules for Code Generation
+
+- `build_display_list` takes **6** arguments; the 6th is `hovered_scrollbars: &[NodeId]` (pass `&[]`).
+- `TickOutcome` has `active_count`, `needs_redraw`, `dirty_nodes`, `resolved_values` (there is NO `has_active` field).
+- `Stylesheet::from_file` takes `impl AsRef<Path>`; call it directly instead of casting to `fn(&str)`.
+- Do not emit browser JS/DOM APIs, floats, legacy CSS tables, multi-column, writing-modes, `@page`, CSS Houdini, or remote `http(s)://` background image URLs.
+- `DisplayMode::Inline` maps to shrink-to-fit `taffy::Display::Block` (no cross-sibling inline line-box flow in `taffy 0.17.0`).
+- `rsswind-testkit` is `publish = false` (workspace test helper only).
+- Never bundle proprietary fonts; register user-supplied TTF/OTF/TTC bytes via `app.register_font_bytes(...)`.
+
+## Full Single-File Reference
+
+- [llms-full.txt](llms-full.txt): Complete compact coding reference (Cargo features, mental model, compiling templates, gotchas, `ui!` DSL, Tailwind variants/utilities, `RSSWIND_GPU`, limits, errors, partial/excluded items).
+
+## HTML Documentation
+
+- [Overview](index.html): Architecture summary and coverage breakdown.
+- [Getting Started](getting-started.html): Installation, feature flags, first headless CPU frame, native GPU window, release profile notes.
+- [Recipes & Guides](guides.html): Dynamic updates, theming, fonts/icons, hybrid GPU setup, virtualized grid + overlays, profiling, env vars & limits.
+- [Styling & ThemeSheet](styling.html): `ThemeSheet`, direct `.css` loading, cascade layers, custom properties, delta `RuleIndex`.
+- [Supported Utilities](utilities.html): Exact Tailwind v4 variants and utility prefixes implemented by `rsswind`.
+- [CSS Properties & At-Rules](css-support.html): Supported at-rules, CSS property groups, selectors, color functions, and limits.
+- [UI Runtime & Widgets](ui-runtime.html): `ui!` macro, fluent `Node` builders, `AppState`, virtualization, text input/IME, desktop overlays.
+- [Layout, GPU & Shell](rendering-gpu.html): `taffy`/`parley`, `vello_cpu`/`vello_gpu`, `ShellPresenter`, multi-window, AccessKit, animations, hot-reload.
+- [Subcrates & Examples](subcrates.html): `rsswind-macros`, `rsswind-media`, `rsswind-testkit`, and workspace examples.
+- [API & Coverage Map](api-reference.html): Module exports, `prelude`, error variants, 6 partial items, and 7 excluded areas.
