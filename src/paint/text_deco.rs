@@ -119,6 +119,49 @@ pub(super) fn paint_text_decorations(
     }
 }
 
+/// Computes non-ink horizontal `[start, end]` segments along an underline band `(y_center, span_h)`
+/// so both CPU and GPU backends can stroke identical `text-decoration-skip-ink` gaps.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn compute_skip_ink_segments(
+    x_start: f32,
+    width: f32,
+    y_center: f32,
+    span_h: f32,
+    glyph_mask: (&[u8], i32, i32, u32, u32),
+) -> Vec<(f32, f32)> {
+    if width <= 0.0 || span_h <= 0.0 {
+        return Vec::new();
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let x0 = x_start.floor().max(0.0) as u32;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let x1 = (x_start + width).ceil().max(0.0) as u32;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let y0 = (y_center - span_h * 0.5).floor().max(0.0) as u32;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let y1 = (y_center + span_h * 0.5).ceil().max(0.0) as u32;
+    let mut segments = Vec::new();
+    let mut open: Option<u32> = None;
+    for px in x0..x1 {
+        let hits = (y0..y1.max(y0 + 1)).any(|py| mask_hits_ink(glyph_mask, px, py));
+        match (open, hits) {
+            (None, false) => open = Some(px),
+            (Some(s), true) => {
+                #[allow(clippy::cast_precision_loss)]
+                segments.push((s as f32, px as f32));
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = open {
+        #[allow(clippy::cast_precision_loss)]
+        segments.push((s as f32, x1 as f32));
+    }
+    segments
+}
+
 fn mask_hits_ink(mask: (&[u8], i32, i32, u32, u32), px: u32, py: u32) -> bool {
     let (data, ox, oy, mw, mh) = mask;
     #[allow(clippy::cast_possible_wrap)]

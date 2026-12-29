@@ -13,6 +13,7 @@ use crate::error::{Result, RsswindError};
 const CACHE_MAGIC: &[u8; 8] = b"RSWPPC01";
 const CACHE_VERSION: u32 = 1;
 const HEADER_LEN: usize = 8 + 7 * 4;
+pub(crate) const MAX_PIPELINE_CACHE_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Adapter and driver identity header bound to a persisted pipeline cache blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,10 +166,24 @@ pub fn load_pipeline_cache(
 
     let fingerprint = CacheFingerprint::from_adapter_info(&adapter.get_info());
     let validated_bytes = path
-        .and_then(|file| fs::read(file).ok())
+        .and_then(read_bounded_cache_file)
         .and_then(|raw| decode_cache_blob(&raw, &fingerprint).ok());
 
     Some(create_wgpu_pipeline_cache(device, validated_bytes.as_deref()))
+}
+
+fn read_bounded_cache_file(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_PIPELINE_CACHE_FILE_BYTES {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut out = Vec::new();
+    file.take(MAX_PIPELINE_CACHE_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() as u64 <= MAX_PIPELINE_CACHE_FILE_BYTES).then_some(out)
 }
 
 /// Persists `cache.get_data()` atomically via a temporary sibling file and rename.

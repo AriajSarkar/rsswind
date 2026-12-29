@@ -9,7 +9,7 @@ use super::display_list_gpu_text::{emit_text_decorations, text_offsets, with_cli
 use super::pooled_pass::PassCtx;
 use super::pooled_shadow::render_linear_text_shadows;
 use super::renderer::GpuRenderer;
-use super::subpixel_cache::subpixel_key;
+use super::subpixel_cache::SubpixelCacheKey;
 use super::text_cache::CachedLineSpan;
 use crate::error::Result;
 use crate::ir::{Color, Rect, TextStyle};
@@ -32,12 +32,16 @@ pub(super) fn render_subpixel_text(
     if !style.shadows.is_empty() {
         render_linear_text_shadows(gpu, ctx, dst_view, bounds, text, style, clip, xf, depth)?;
     }
-    let key = subpixel_key(text, style, bounds, ctx.scale);
-    let hit = gpu.backdrop.as_mut().is_some_and(|s| s.subpixel_cache.get(key).is_some());
+    let key = SubpixelCacheKey::new(text, style, bounds, ctx.scale);
+    let fg_gen = gpu.frame_gen;
+    let hit = gpu
+        .backdrop
+        .as_mut()
+        .is_some_and(|s| s.subpixel_cache.get(&key, fg_gen).is_some());
     if !hit {
-        cache_subpixel_entry(gpu, ctx, key, bounds, text, style);
+        cache_subpixel_entry(gpu, ctx, key.clone(), bounds, text, style);
     }
-    let Some(entry) = gpu.backdrop.as_mut().and_then(|s| s.subpixel_cache.get(key)) else {
+    let Some(entry) = gpu.backdrop.as_mut().and_then(|s| s.subpixel_cache.get(&key, fg_gen)) else {
         return Ok(());
     };
     let (mask_view, mw, mh, manual_x, manual_y, spans) = (
@@ -53,34 +57,20 @@ pub(super) fn render_subpixel_text(
     if sw == 0 || sh == 0 {
         return Ok(());
     }
+    let cache = gpu.pipeline_cache.as_ref();
     let scratch = gpu.backdrop.as_mut().ok_or_else(|| gpu_err("backdrop scratch missing"))?;
-    scratch.ensure_subpixel(&gpu.device);
+    let (copy_tex, copy_view) = scratch.ensure_copy_size(&gpu.device, sw, sh, fg_gen);
+    scratch.ensure_subpixel(&gpu.device, cache, fg_gen);
     let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("rsswind-subpixel"),
     });
-    let aspect = wgpu::TextureAspect::All;
-    let copy_at = |tex| wgpu::TexelCopyTextureInfo {
-        texture: tex,
-        mip_level: 0,
-        origin: wgpu::Origin3d {
-            x: c0,
-            y: r0,
-            z: 0,
-        },
-        aspect,
-    };
-    let ext = wgpu::Extent3d {
-        width: sw,
-        height: sh,
-        depth_or_array_layers: 1,
-    };
-    enc.copy_texture_to_texture(copy_at(dst_tex), copy_at(&scratch.copy_tex), ext);
+    super::rt_pool::copy_tex_region(&mut enc, dst_tex, &copy_tex, [c0, r0], [sw, sh]);
     let sp = scratch.subpixel.as_ref().ok_or_else(|| gpu_err("subpixel pass missing"))?;
     sp.run(
         &gpu.device,
         &gpu.queue,
         &mut enc,
-        &scratch.copy_view,
+        &copy_view,
         dst_view,
         &mask_view,
         [mw, mh],
@@ -102,7 +92,7 @@ pub(super) fn render_subpixel_text(
 fn cache_subpixel_entry(
     gpu: &mut GpuRenderer,
     ctx: &PassCtx,
-    key: u64,
+    key: SubpixelCacheKey,
     bounds: Rect,
     text: &str,
     style: &TextStyle,
@@ -125,11 +115,14 @@ fn cache_subpixel_entry(
         .lines()
         .map(|l| {
             let m = l.metrics();
+            let fm = l.runs().next().map(|r| *r.font_metrics());
             CachedLineSpan {
                 x0: m.offset * inv,
                 x1: (m.offset + m.advance) * inv,
                 baseline: m.baseline * inv,
                 line_h: m.line_height.max(style.font_size * ctx.scale) * inv,
+                underline_size: fm.map_or(0.0, |fm| fm.underline_size * inv),
+                underline_offset: fm.map_or(0.0, |fm| -fm.underline_offset * inv),
             }
         })
         .collect();
@@ -140,7 +133,7 @@ fn cache_subpixel_entry(
     );
     let mask = rasterize_rgb_subpixel_mask(&layout, mw, mh, ctx.scale, true, &line_offsets);
     if let Some(s) = gpu.backdrop.as_mut() {
-        s.subpixel_cache.insert_mask(
+        let _ = s.subpixel_cache.insert_mask(
             &gpu.device,
             &gpu.queue,
             key,
@@ -148,6 +141,7 @@ fn cache_subpixel_entry(
             manual_x,
             manual_y,
             spans,
+            gpu.frame_gen,
         );
     }
 }
@@ -179,7 +173,7 @@ fn flush_decorations(
     deco.set_transform(xf);
     with_clip(&mut deco, clip, |s| {
         s.push_clip_rect(&to_kurbo_rect(bounds));
-        emit_text_decorations(s, bounds, ox, oy, style, spans, xf);
+        emit_text_decorations(s, bounds, ox, oy, style, spans, xf, None);
         s.pop_clip();
     });
     flush_chunk_to(gpu, &deco, dst_view, Color::TRANSPARENT, false)

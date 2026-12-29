@@ -6,6 +6,7 @@ pub mod blur;
 pub mod border;
 pub mod border_geom;
 pub mod color_math;
+pub mod cpu_rasterizer;
 pub mod display_list;
 mod display_list_cull;
 mod display_list_geom;
@@ -20,6 +21,8 @@ pub mod outline;
 pub mod scene;
 mod scene_draw;
 mod scene_layer;
+mod scene_layer_bbox;
+mod scene_layer_shift;
 mod scene_overlay;
 mod scene_scale;
 pub mod scrollbar;
@@ -55,6 +58,12 @@ mod tests_phase7;
 #[path = "test/phase8.rs"]
 mod tests_phase8;
 #[cfg(test)]
+#[path = "test/phase9_hardcore.rs"]
+mod tests_phase9_hardcore;
+#[cfg(test)]
+#[path = "test/phase9_leak.rs"]
+mod tests_phase9_leak;
+#[cfg(test)]
 #[path = "test/text.rs"]
 mod tests_text;
 
@@ -67,7 +76,7 @@ use crate::error::{Result, RsswindError};
 use crate::layout::LayoutRect;
 
 pub use self::bg_image::{composite_background_clipped_to_text, paint_background_image};
-pub use self::blend::{blend_channel, blend_pixel_mode, blend_rgb_mode};
+pub use self::blend::{blend_channel, blend_pixel_mode, blend_rgb_mode, fill_rounded_rect_blended};
 pub use self::blur::{gaussian_blur_alpha, gaussian_blur_rgba};
 pub use self::border::{
     clamp_corner_radii, inner_border_box, paint_borders, rounded_rect_coverage, sdf_rounded_rect,
@@ -80,6 +89,7 @@ pub use self::color_math::{
     interpolate_hue, linear_to_srgb_channel, linear_to_srgb_u8, oklab_to_gamut_color,
     srgb_to_linear_channel, srgb_u8_to_linear,
 };
+pub use self::cpu_rasterizer::CpuRasterizer;
 pub use self::display_list::{
     DisplayList, DrawCommand, build_display_list, build_display_list_with_scrollbars,
 };
@@ -123,6 +133,7 @@ pub use self::text_blend::{
     apply_stem_darkening, blend_glyph_coverage_linear, blend_glyph_lcd_linear, composite_text_mask,
     linear_luminance, stem_darkening_gain,
 };
+pub use self::text_deco::compute_skip_ink_segments;
 pub use self::text_paint::{
     render_bg_clipped_text_physical, render_styled_text, render_styled_text_physical,
     render_styled_text_scaled,

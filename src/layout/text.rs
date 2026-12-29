@@ -1,10 +1,13 @@
-//! Rich text measurement and shaping bridge backed by `parley`.
-
-use std::collections::HashMap;
+//! Rich text measurement and shaping bridge backed by `parley` and [`SharedTextCache`].
 
 use parley::{FontContext, LayoutContext};
 
-use crate::ir::TextStyle;
+use crate::ir::{Rect, TextOverflow, TextStyle};
+pub use crate::layout::shared_text_cache::{
+    CachedGlyph, CachedGlyphRun, CachedLineSpan, CachedShapedLayout, MAX_ACTIVE_LAYOUT_ENTRIES,
+    MAX_SHAPE_CACHE_BYTES, MAX_SHAPE_CACHE_ENTRIES, MAX_SINGLE_TEXT_BYTES, ShapeKey,
+    SharedTextCache,
+};
 pub use crate::layout::text_builder::{
     build_parley_layout, build_parley_layout_with_indent, register_font_bytes,
 };
@@ -16,20 +19,17 @@ pub use crate::layout::text_metrics::{
     TextDirection, TextMetrics, apply_text_transform, compute_half_leading, expand_tabs,
     sanitize_dpi_scale,
 };
-use crate::layout::text_metrics::{TextMeasureKey, extract_metrics};
 pub use crate::layout::text_wrap::{apply_hyphens, format_list_marker, pixel_to_byte_offset};
 
 /// Maximum number of cached [`TextMetrics`] entries retained by [`TextMeasurer`].
-pub const MAX_TEXT_MEASURE_ENTRIES: usize = 2048;
+pub const MAX_TEXT_MEASURE_ENTRIES: usize = MAX_SHAPE_CACHE_ENTRIES;
 
-/// Reusable `parley` font/layout contexts with bounded LRU measurement caching and DPI scaling.
+/// Reusable `parley` font/layout contexts with bounded shared shaping cache and DPI scaling.
 pub struct TextMeasurer {
     pub(super) font_ctx: FontContext,
     pub(super) layout_ctx: LayoutContext<()>,
-    cache: HashMap<TextMeasureKey, (TextMetrics, u64)>,
-    cache_clock: u64,
-    cache_hits: u64,
-    cache_misses: u64,
+    pub(super) shared_cache: SharedTextCache,
+    pub(super) font_epoch: u64,
     pub(super) dpi_scale: f32,
 }
 
@@ -46,17 +46,13 @@ impl TextMeasurer {
         Self {
             font_ctx: FontContext::new(),
             layout_ctx: LayoutContext::new(),
-            cache: HashMap::new(),
-            cache_clock: 0,
-            cache_hits: 0,
-            cache_misses: 0,
+            shared_cache: SharedTextCache::new(),
+            font_epoch: 0,
             dpi_scale: 1.0,
         }
     }
 
     /// Sets the fractional DPI scale factor, clamped to `0.5..=4.0`.
-    ///
-    /// Invalid (non-finite or non-positive) values fall back to `1.0`.
     pub fn set_dpi_scale(&mut self, scale: f32) {
         self.dpi_scale = sanitize_dpi_scale(scale);
     }
@@ -67,33 +63,42 @@ impl TextMeasurer {
         self.dpi_scale
     }
 
+    /// Returns the monotonic font registration epoch.
+    #[must_use]
+    pub const fn font_epoch(&self) -> u64 {
+        self.font_epoch
+    }
+    /// Returns a reference to the bounded [`SharedTextCache`].
+    #[must_use]
+    pub const fn shared_cache(&self) -> &SharedTextCache {
+        &self.shared_cache
+    }
+    /// Returns a mutable reference to the bounded [`SharedTextCache`].
+    #[must_use]
+    pub const fn shared_cache_mut(&mut self) -> &mut SharedTextCache {
+        &mut self.shared_cache
+    }
     /// Returns total cached measurement hits since construction or last reset.
     #[must_use]
     pub const fn cache_hits(&self) -> u64 {
-        self.cache_hits
+        self.shared_cache.hits()
     }
-
     /// Returns total cached measurement misses since construction or last reset.
     #[must_use]
     pub const fn cache_misses(&self) -> u64 {
-        self.cache_misses
+        self.shared_cache.misses()
     }
-
     /// Returns the number of cached entries currently retained.
     #[must_use]
     pub fn cache_len(&self) -> usize {
-        self.cache.len()
+        self.shared_cache.len()
     }
-
     /// Clears the measurement cache and resets hit/miss counters.
     pub fn clear_cache(&mut self) {
-        self.cache.clear();
-        self.cache_clock = 0;
-        self.cache_hits = 0;
-        self.cache_misses = 0;
+        self.shared_cache.clear();
     }
 
-    /// Moves a UTF-8 byte cursor one visual grapheme cluster or word using `parley`.
+    /// Moves a UTF-8 byte cursor one visual grapheme cluster or word using the active layout LRU.
     #[allow(clippy::too_many_arguments)]
     pub fn move_cursor_visual(
         &mut self,
@@ -105,21 +110,24 @@ impl TextMeasurer {
         forward: bool,
         by_word: bool,
     ) -> usize {
-        crate::layout::text_wrap::move_cursor_visual(
+        if text.is_empty() {
+            return 0;
+        }
+        let layout = self.shared_cache.get_or_build_active_layout(
             &mut self.font_ctx,
             &mut self.layout_ctx,
+            self.font_epoch,
             text,
             style,
             max_width,
             direction,
             self.dpi_scale,
-            byte_index,
-            forward,
-            by_word,
-        )
+            0.0,
+        );
+        crate::layout::text_wrap::move_cursor_in_layout(layout, text, byte_index, forward, by_word)
     }
 
-    /// Returns the UTF-8 byte offset nearest logical point `(x, y)` inside `max_width` text.
+    /// Returns the UTF-8 byte offset nearest logical point `(x, y)` using the active layout LRU.
     pub fn pixel_to_byte_offset(
         &mut self,
         text: &str,
@@ -128,46 +136,74 @@ impl TextMeasurer {
         x: f32,
         y: f32,
     ) -> usize {
-        crate::layout::text_wrap::pixel_to_byte_offset(
+        if text.is_empty() {
+            return 0;
+        }
+        let scale = self.dpi_scale;
+        let layout = self.shared_cache.get_or_build_active_layout(
             &mut self.font_ctx,
             &mut self.layout_ctx,
+            self.font_epoch,
             text,
             style,
             max_width,
-            x,
-            y,
             TextDirection::Auto,
-            self.dpi_scale,
-        )
+            scale,
+            0.0,
+        );
+        crate::layout::text_wrap::point_to_byte_in_layout(layout, text, x, y, scale)
     }
 
-    /// Computes logical input caret and selection rectangles using `parley` cluster geometry.
+    /// Computes logical input caret and selection rectangles reusing the active layout LRU.
     #[allow(clippy::too_many_arguments)]
     pub fn measure_input_caret_and_selection(
         &mut self,
         text: &str,
         style: &TextStyle,
-        content_bounds: crate::ir::Rect,
+        content_bounds: Rect,
         caret_byte: usize,
         selection: Option<(usize, usize)>,
-    ) -> (Option<crate::ir::Rect>, Vec<crate::ir::Rect>) {
-        crate::layout::text_layout::measure_input_caret_and_selection(
+    ) -> (Option<Rect>, Vec<Rect>) {
+        if text.is_empty() || content_bounds.width <= 0.0 || content_bounds.height <= 0.0 {
+            return measure_input_caret_and_selection(
+                &mut self.font_ctx,
+                &mut self.layout_ctx,
+                text,
+                style,
+                content_bounds,
+                caret_byte,
+                selection,
+                self.dpi_scale,
+            );
+        }
+        let scale = self.dpi_scale;
+        let layout = self.shared_cache.get_or_build_active_layout(
             &mut self.font_ctx,
             &mut self.layout_ctx,
+            self.font_epoch,
+            text,
+            style,
+            Some(content_bounds.width),
+            TextDirection::Auto,
+            scale,
+            0.0,
+        );
+        crate::layout::text_layout::caret_and_selection_in_layout(
+            layout,
             text,
             style,
             content_bounds,
             caret_byte,
             selection,
-            self.dpi_scale,
+            scale,
         )
     }
 
-    /// Registers custom/icon font bytes (TTF/OTF/TTC) into the underlying `parley::FontContext`
-    /// and clears cached measurements so newly registered faces take effect immediately.
+    /// Registers custom/icon font bytes, bumps `font_epoch`, and clears cached measurements.
     pub fn register_font_bytes(&mut self, bytes: Vec<u8>) -> usize {
         let count = register_font_bytes(&mut self.font_ctx, bytes);
         if count > 0 {
+            self.font_epoch = self.font_epoch.saturating_add(1);
             self.clear_cache();
         }
         count
@@ -193,13 +229,25 @@ impl TextMeasurer {
         )
     }
 
-    /// Measures text with full caching across identical text/style/constraint/DPI keys.
+    /// Measures text with byte-bounded caching via [`SharedTextCache`].
     pub fn measure_cached(
         &mut self,
         text: &str,
         style: &TextStyle,
         max_advance: Option<f32>,
         direction: TextDirection,
+    ) -> TextMetrics {
+        self.measure_cached_with_indent(text, style, max_advance, direction, 0.0)
+    }
+
+    /// Measures text honoring `text_indent` through [`SharedTextCache`] (never bypasses cache).
+    pub fn measure_cached_with_indent(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_advance: Option<f32>,
+        direction: TextDirection,
+        text_indent: f32,
     ) -> TextMetrics {
         let scale = self.dpi_scale;
         if text.is_empty() {
@@ -208,48 +256,31 @@ impl TextMeasurer {
                 ..TextMetrics::default()
             };
         }
-        let key = TextMeasureKey::new(text, style, max_advance, direction, scale);
-        self.cache_clock = self.cache_clock.saturating_add(1);
-        let stamp = self.cache_clock;
-        if let Some((cached, last_used)) = self.cache.get_mut(&key) {
-            *last_used = stamp;
-            self.cache_hits = self.cache_hits.saturating_add(1);
-            return *cached;
-        }
-        self.cache_misses = self.cache_misses.saturating_add(1);
-        let layout = self.build_layout(text, style, max_advance, direction);
-        let mut metrics = extract_metrics(&layout, style.line_height, scale);
-        if style.text_box_trim != crate::ir::TextBoxTrim::None {
-            let (trim_top, trim_bottom) = crate::layout::text_wrap::compute_text_box_trim(
-                &layout,
-                style.text_box_trim,
-                style.text_box_edge,
-            );
-            metrics.height = (metrics.height - (trim_top + trim_bottom) / scale).max(0.0);
-        }
-        if self.cache.len() >= MAX_TEXT_MEASURE_ENTRIES {
-            self.evict_oldest_quarter();
-        }
-        self.cache.insert(key, (metrics, stamp));
-        metrics
-    }
-
-    fn evict_oldest_quarter(&mut self) {
-        let drop_count = self.cache.len() / 4;
-        if drop_count == 0 {
-            return;
-        }
-        let mut stamps: Vec<u64> = self.cache.values().map(|&(_, s)| s).collect();
-        stamps.sort_unstable();
-        let cutoff = stamps[drop_count.min(stamps.len() - 1)];
-        self.cache.retain(|_, &mut (_, s)| s > cutoff);
-        if self.cache.len() >= MAX_TEXT_MEASURE_ENTRIES {
-            let overflow = self.cache.len().saturating_sub(MAX_TEXT_MEASURE_ENTRIES - 1);
-            let stale: Vec<TextMeasureKey> = self.cache.keys().take(overflow).cloned().collect();
-            for key in stale {
-                self.cache.remove(&key);
-            }
-        }
+        let eff_indent = if text_indent.is_finite() {
+            text_indent
+        } else {
+            0.0
+        };
+        let mut eff_style = style.clone();
+        eff_style.text_overflow = TextOverflow::Clip;
+        eff_style.line_clamp = None;
+        let payload = self.shared_cache.get_or_shape(
+            &mut self.font_ctx,
+            &mut self.layout_ctx,
+            self.font_epoch,
+            text,
+            &eff_style,
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: max_advance.unwrap_or(f32::INFINITY),
+                height: f32::INFINITY,
+            },
+            direction,
+            scale,
+            eff_indent,
+        );
+        payload.metrics
     }
 
     /// Returns `(width, height)` in logical pixels via [`Self::measure_cached`].

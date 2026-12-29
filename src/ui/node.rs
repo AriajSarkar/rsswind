@@ -7,8 +7,8 @@ use std::sync::Arc;
 use crate::ir::{ComputedStyle, NodeId, RgbaImage};
 
 pub use super::node_types::{
-    CaretMove, ClickHandler, FocusHandler, InputHandler, KeyCode, KeyEvent, KeyHandler, NodeKind,
-    Role, ScrollHandler, WindowAction,
+    CaretMove, ClickHandler, DropHandler, FileDropHandler, FocusHandler, InputHandler, KeyCode,
+    KeyEvent, KeyHandler, NodeKind, Role, ScrollHandler, WindowAction,
 };
 use super::virtual_rows::VirtualRows;
 
@@ -46,6 +46,8 @@ pub struct Node {
     pub auto_focus: bool,
     pub role: Role,
     pub label: Option<String>,
+    pub tooltip: Option<String>,
+    pub draggable_payload: Option<String>,
     pub tab_index: Option<i32>,
     pub disabled: bool,
     pub checked: Option<bool>,
@@ -64,6 +66,9 @@ pub struct Node {
     pub on_focus: Option<FocusHandler>,
     pub on_blur: Option<FocusHandler>,
     pub on_close: Option<FocusHandler>,
+    pub on_drop: Option<DropHandler>,
+    pub on_file_drop: Option<FileDropHandler>,
+    pub on_file_hover: Option<FileDropHandler>,
     pub virtual_rows: Option<VirtualRows>,
     pub virtual_heights: Option<super::virtual_rows::VirtualHeights>,
 }
@@ -114,6 +119,8 @@ impl Node {
             auto_focus: false,
             role,
             label: None,
+            tooltip: None,
+            draggable_payload: None,
             tab_index: None,
             disabled: false,
             checked: None,
@@ -132,6 +139,9 @@ impl Node {
             on_focus: None,
             on_blur: None,
             on_close: None,
+            on_drop: None,
+            on_file_drop: None,
+            on_file_hover: None,
             virtual_rows: None,
             virtual_heights: None,
         }

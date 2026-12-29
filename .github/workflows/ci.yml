@@ -107,3 +107,37 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: EmbarkStudios/cargo-deny-action@v2
+
+  windows:
+    name: Windows (DX12/Vulkan)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: true
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Check all features on Windows
+        run: cargo check --workspace --all-targets --all-features
+      - name: Clippy on Windows
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Test CPU suite on Windows
+        run: cargo test --workspace --no-default-features --features cpu
+
+  macos:
+    name: macOS (Metal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: true
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Check all features on macOS
+        run: cargo check --workspace --all-targets --all-features
+      - name: Test CPU suite on macOS
+        run: cargo test --workspace --no-default-features --features cpu

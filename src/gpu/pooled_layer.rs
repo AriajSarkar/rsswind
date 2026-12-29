@@ -2,24 +2,26 @@
 //! tinted drop shadows, alpha/luminance masks, opacity, blend mode, and transform — even when
 //! wrapping nested pooled `BackdropBlur` or color-matrix subtrees.
 
-use vello_gpu::Scene;
 use vello_gpu::TextureBindings;
 use vello_gpu::kurbo::Affine;
 
-use super::display_list_gpu_backdrop_pass::{BACKDROP_TEXTURE_ID, flush_chunk_to, gpu_err};
+use super::display_list_gpu_backdrop_pass::{BACKDROP_TEXTURE_ID, gpu_err};
 use super::display_list_gpu_helpers::transform_to_affine;
 use super::luminance_mask_gpu::MASK_SRC_TEX_ID;
+use super::mask_geom_gpu::MaskGeomParams;
+use super::perspective_gpu::needs_perspective_warp;
 use super::pooled_composite::{
     CompTarget, composite_pooled_target, draw_drop_shadows_into, render_luminance_mask,
+    render_mask_geom_texture,
 };
 use super::pooled_pass::{PassCtx, render_slice_to};
+use super::pooled_wrap::{render_simple_layer_to, wrap_inner_clip_or_alpha, wrap_inner_simple};
 use super::renderer::GpuRenderer;
 use crate::error::Result;
-use crate::ir::{
-    BlendMode, Color, CornerRadii, DropShadow, FilterOps, MaskMode, MaskSpec, Rect, Transform2D,
-};
+use crate::ir::{BlendMode, Color, FilterOps, MaskMode, MaskSpec};
 use crate::paint::DrawCommand;
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn render_pooled_layer(
     gpu: &mut GpuRenderer,
     ctx: &PassCtx,
@@ -36,6 +38,10 @@ pub(super) fn render_pooled_layer(
         mask,
         mask_mode,
         mask_rect,
+        mask_size,
+        mask_position,
+        mask_repeat,
+        mask_composite,
         drop_shadows,
         clip_rect,
         clip_radii,
@@ -50,19 +56,36 @@ pub(super) fn render_pooled_layer(
         .as_mut()
         .ok_or_else(|| gpu_err("backdrop scratch missing"))?
         .rt_pool
-        .ensure_slot(&gpu.device, depth)
+        .ensure_slot(&gpu.device, depth, gpu.frame_gen)
         .ok_or_else(|| gpu_err("RT pool exhausted"))?;
+    let persp = needs_perspective_warp(*transform);
     let mut inner_xf = parent_xf;
-    if !transform.is_identity() {
+    if !transform.is_identity() && !persp {
         inner_xf *= transform_to_affine(*transform, *mask_rect);
     }
+    let mask_geom = MaskGeomParams {
+        mask_rect: *mask_rect,
+        mask_size: *mask_size,
+        mask_position: *mask_position,
+        mask_repeat: *mask_repeat,
+        mask_mode: *mask_mode,
+        mask_composite: *mask_composite,
+        scale: ctx.scale,
+    };
+    let use_mask_geom = !matches!(mask, MaskSpec::None) && mask_geom.is_non_default();
+    let eff_mask = if use_mask_geom {
+        &MaskSpec::None
+    } else {
+        mask
+    };
     let inner = &slice[1..slice.len().saturating_sub(1)];
     let eff_blur = (*blur_radius).max(filters.blur);
     let inner_pooled = super::pooled_pass::needs_pooled_pass(inner);
     let has_blurred_shadow = drop_shadows.iter().any(|d| d.color.a > 0.0 && d.blur > 0.05);
     let apply_outer_shadows = inner_pooled || eff_blur > 0.05 || has_blurred_shadow;
     if inner_pooled {
-        let wrapped = wrap_inner_clip_or_alpha(inner, mask, *mask_mode, *mask_rect, *clip_radii);
+        let wrapped =
+            wrap_inner_clip_or_alpha(inner, eff_mask, *mask_mode, *mask_rect, *clip_radii);
         render_slice_to(
             gpu,
             ctx,
@@ -82,7 +105,7 @@ pub(super) fn render_pooled_layer(
             drop_shadows.as_slice()
         };
         let wrapped =
-            wrap_inner_simple(inner, mask, *mask_mode, *mask_rect, inner_shadows, *clip_radii);
+            wrap_inner_simple(inner, eff_mask, *mask_mode, *mask_rect, inner_shadows, *clip_radii);
         render_simple_layer_to(gpu, ctx, &wrapped, &slot_view, inner_xf)?;
     }
     if eff_blur > 0.05 {
@@ -100,13 +123,20 @@ pub(super) fn render_pooled_layer(
         (
             MaskMode::Luminance,
             MaskSpec::LinearGradient(g) | MaskSpec::RadialGradient(g) | MaskSpec::ConicGradient(g),
-        ) => Some(g),
+        ) if !use_mask_geom => Some(g),
         _ => None,
     };
-    if let Some(grad) = luma_grad {
+    let has_gpu_mask = if use_mask_geom {
+        let mv = render_mask_geom_texture(gpu, ctx, mask, &mask_geom)?;
+        bindings.insert(MASK_SRC_TEX_ID, mv);
+        true
+    } else if let Some(grad) = luma_grad {
         let luma_view = render_luminance_mask(gpu, ctx, grad, *mask_rect, inner_xf)?;
         bindings.insert(MASK_SRC_TEX_ID, luma_view);
-    }
+        true
+    } else {
+        false
+    };
     let comp_dst = CompTarget {
         parent_view,
         parent_xf,
@@ -117,7 +147,34 @@ pub(super) fn render_pooled_layer(
     if apply_outer_shadows && !drop_shadows.is_empty() {
         draw_drop_shadows_into(gpu, ctx, &cur_view, &comp_dst, drop_shadows)?;
     }
-    composite_pooled_target(gpu, ctx, &comp_dst, luma_grad.is_some(), Some(&cur_view), &bindings)
+    if persp && !has_gpu_mask && *blend_mode == BlendMode::Normal {
+        let (cache, fg) = (gpu.pipeline_cache.as_ref(), gpu.frame_gen);
+        let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("rsswind-persp-layer"),
+        });
+        let p = gpu
+            .backdrop
+            .as_mut()
+            .ok_or_else(|| gpu_err("backdrop scratch missing"))?
+            .ensure_perspective(&gpu.device, cache, fg);
+        let ok = p.run(
+            &gpu.device,
+            &gpu.queue,
+            &mut enc,
+            &cur_view,
+            parent_view,
+            *transform,
+            *mask_rect,
+            parent_xf,
+            *opacity,
+            *clip_rect,
+        );
+        gpu.queue.submit([enc.finish()]);
+        if ok {
+            return Ok(());
+        }
+    }
+    composite_pooled_target(gpu, ctx, &comp_dst, has_gpu_mask, Some(&cur_view), &bindings)
 }
 
 pub(super) fn run_outer_linear_blur(
@@ -127,10 +184,17 @@ pub(super) fn run_outer_linear_blur(
     sigma_px: f32,
 ) -> Result<()> {
     let full = [0, 0, u32::from(ctx.width), u32::from(ctx.height)];
+    let (cache, frame_gen) = (gpu.pipeline_cache.as_ref(), gpu.frame_gen);
     gpu.backdrop
         .as_mut()
         .ok_or_else(|| gpu_err("backdrop scratch missing"))?
-        .ensure_linear_blur(&gpu.device);
+        .ensure_linear_blur(
+            &gpu.device,
+            u32::from(ctx.width),
+            u32::from(ctx.height),
+            cache,
+            frame_gen,
+        );
     let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("rsswind-pooled-blur"),
     });
@@ -164,11 +228,18 @@ fn run_outer_color_filter(
     let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("rsswind-pooled-cf"),
     });
+    let (cache, frame_gen) = (gpu.pipeline_cache.as_ref(), gpu.frame_gen);
     let cf = gpu
         .backdrop
         .as_mut()
         .ok_or_else(|| gpu_err("backdrop scratch missing"))?
-        .ensure_color_filter(&gpu.device);
+        .ensure_color_filter(
+            &gpu.device,
+            u32::from(ctx.width),
+            u32::from(ctx.height),
+            cache,
+            frame_gen,
+        );
     cf.run(
         &gpu.device,
         &gpu.queue,
@@ -180,91 +251,4 @@ fn run_outer_color_filter(
     let out = cf.dst_view_ref().clone();
     gpu.queue.submit([enc.finish()]);
     Ok(out)
-}
-
-fn render_simple_layer_to(
-    gpu: &mut GpuRenderer,
-    ctx: &PassCtx,
-    cmds: &[DrawCommand],
-    dst_view: &wgpu::TextureView,
-    initial_xf: Affine,
-) -> Result<()> {
-    let mut scene = Scene::new(ctx.width, ctx.height);
-    let mut xf = initial_xf;
-    scene.set_transform(xf);
-    let mut clear = Color::TRANSPARENT;
-    let mut stack = Vec::new();
-    super::display_list_gpu_encode::encode_commands(
-        gpu,
-        cmds,
-        ctx.scale,
-        ctx.vp,
-        ctx.fallback_clear,
-        &mut scene,
-        &mut clear,
-        &mut xf,
-        &mut stack,
-    );
-    while let Some(frame) = stack.pop() {
-        for _ in 0..frame.pushed_layers {
-            scene.pop_layer();
-        }
-        for _ in 0..frame.pushed_clips {
-            scene.pop_clip();
-        }
-    }
-    flush_chunk_to(gpu, &scene, dst_view, clear, true)
-}
-
-fn wrap_inner_clip_or_alpha(
-    inner: &[DrawCommand],
-    mask: &MaskSpec,
-    mask_mode: MaskMode,
-    mask_rect: Rect,
-    clip_radii: Option<(Rect, CornerRadii)>,
-) -> Vec<DrawCommand> {
-    let apply_alpha = mask_mode == MaskMode::Alpha && !matches!(mask, MaskSpec::None);
-    if !apply_alpha && clip_radii.is_none() {
-        return inner.to_vec();
-    }
-    wrap_inner_simple(inner, mask, mask_mode, mask_rect, &[], clip_radii)
-}
-
-fn wrap_inner_simple(
-    inner: &[DrawCommand],
-    mask: &MaskSpec,
-    mask_mode: MaskMode,
-    mask_rect: Rect,
-    drop_shadows: &[DropShadow],
-    clip_radii: Option<(Rect, CornerRadii)>,
-) -> Vec<DrawCommand> {
-    let apply_alpha = mask_mode == MaskMode::Alpha && !matches!(mask, MaskSpec::None);
-    if drop_shadows.is_empty() && clip_radii.is_none() && !apply_alpha {
-        return inner.to_vec();
-    }
-    let mut out = Vec::with_capacity(inner.len() + 2);
-    out.push(DrawCommand::BeginLayer {
-        opacity: 1.0,
-        blur_radius: 0.0,
-        filters: FilterOps::default(),
-        blend_mode: BlendMode::Normal,
-        mask: if apply_alpha {
-            mask.clone()
-        } else {
-            MaskSpec::None
-        },
-        mask_mode: MaskMode::Alpha,
-        mask_rect,
-        drop_shadows: drop_shadows.to_vec(),
-        mask_size: crate::ir::BgSize::Auto,
-        mask_position: [0.5, 0.5],
-        mask_repeat: crate::ir::BgRepeat::NoRepeat,
-        mask_composite: crate::ir::MaskComposite::Add,
-        clip_rect: None,
-        clip_radii,
-        transform: Transform2D::IDENTITY,
-    });
-    out.extend_from_slice(inner);
-    out.push(DrawCommand::EndLayer);
-    out
 }

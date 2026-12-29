@@ -10,9 +10,10 @@ use crate::error::{Result, RsswindError};
 use crate::ir::{ComputedStyle, NodeId, Rect, RgbaImage};
 use crate::layout::style_convert::{sanitize_zoom, to_taffy_style};
 use crate::layout::text::TextMeasurer;
+use crate::layout::tree_compute::{ComputeFlags, compute_feature_counts, run_taffy_compute};
 use crate::layout::tree_edges::{attach_children, dedup_children, propagate_zoom};
 pub use crate::layout::tree_types::{ContainerQuerySize, LayoutSnapshot, RelayoutStats};
-use crate::layout::tree_types::{TreeEntry, make_leaf_entry, map_taffy_error, run_taffy_compute};
+use crate::layout::tree_types::{TreeEntry, make_leaf_entry, map_taffy_error};
 
 /// Multi-node layout engine combining `taffy` flex/grid/block layout with cached `parley` text.
 pub struct LayoutTree {
@@ -22,6 +23,14 @@ pub struct LayoutTree {
     pub(crate) root: Option<NodeId>,
     pub(crate) text_measurer: TextMeasurer,
     pub(crate) scroll_offsets: HashMap<NodeId, [f32; 2]>,
+    pub(crate) cached_snapshot: Option<LayoutSnapshot>,
+    pub(crate) last_scroll_offsets: HashMap<NodeId, [f32; 2]>,
+    pub(crate) intrinsic_count: usize,
+    pub(crate) subgrid_count: usize,
+    pub(crate) last_baseline_count: usize,
+    pub(crate) feature_counts_dirty: bool,
+    pub(crate) structure_dirty: bool,
+    pub(crate) last_intrinsic_vals: HashMap<NodeId, [Option<f32>; 4]>,
     last_viewport: Option<Rect>,
     last_stats: RelayoutStats,
 }
@@ -43,6 +52,14 @@ impl LayoutTree {
             root: None,
             text_measurer: TextMeasurer::new(),
             scroll_offsets: HashMap::new(),
+            cached_snapshot: None,
+            last_scroll_offsets: HashMap::new(),
+            intrinsic_count: 0,
+            subgrid_count: 0,
+            last_baseline_count: 0,
+            feature_counts_dirty: false,
+            structure_dirty: true,
+            last_intrinsic_vals: HashMap::new(),
             last_viewport: None,
             last_stats: RelayoutStats::default(),
         }
@@ -50,12 +67,22 @@ impl LayoutTree {
 
     /// Sets fractional DPI scaling (`0.5..=4.0`) on the underlying [`TextMeasurer`].
     pub fn set_dpi_scale(&mut self, scale: f32) {
+        let prev = self.text_measurer.dpi_scale();
         self.text_measurer.set_dpi_scale(scale);
+        if (self.text_measurer.dpi_scale() - prev).abs() > f32::EPSILON {
+            self.structure_dirty = true;
+            self.last_viewport = None;
+        }
     }
 
     /// Registers custom/icon font bytes (TTF/OTF/TTC) into the underlying [`TextMeasurer`].
     pub fn register_font_bytes(&mut self, bytes: Vec<u8>) -> usize {
-        self.text_measurer.register_font_bytes(bytes)
+        let count = self.text_measurer.register_font_bytes(bytes);
+        if count > 0 {
+            self.structure_dirty = true;
+            self.last_viewport = None;
+        }
+        count
     }
 
     /// Clears layout nodes for a fresh tree pass while keeping loaded fonts and text caches warm.
@@ -64,6 +91,14 @@ impl LayoutTree {
         self.entries.clear();
         self.order.clear();
         self.root = None;
+        self.cached_snapshot = None;
+        self.last_scroll_offsets.clear();
+        self.intrinsic_count = 0;
+        self.subgrid_count = 0;
+        self.last_baseline_count = 0;
+        self.feature_counts_dirty = false;
+        self.structure_dirty = true;
+        self.last_intrinsic_vals.clear();
         self.last_viewport = None;
     }
 
@@ -96,6 +131,8 @@ impl LayoutTree {
         let entry = make_leaf_entry(&mut self.taffy, id, style, text, image)?;
         self.entries.insert(id, entry);
         self.order.push(id);
+        self.structure_dirty = true;
+        self.feature_counts_dirty = true;
         Ok(())
     }
 
@@ -141,6 +178,8 @@ impl LayoutTree {
             },
         );
         self.order.push(id);
+        self.structure_dirty = true;
+        self.feature_counts_dirty = true;
         propagate_zoom(&mut self.taffy, &mut self.entries, id, 1.0);
         Ok(())
     }
@@ -207,6 +246,12 @@ impl LayoutTree {
         let root_id = self.root.ok_or_else(|| RsswindError::Layout {
             message: "layout tree has no root node".to_owned(),
         })?;
+        if self.feature_counts_dirty {
+            let f = compute_feature_counts(&self.entries);
+            (self.intrinsic_count, self.subgrid_count, self.last_baseline_count) =
+                (f.intrinsic, f.subgrid, f.last_baseline);
+            self.feature_counts_dirty = false;
+        }
         let snapshot = run_taffy_compute(
             &mut self.taffy,
             &mut self.entries,
@@ -215,9 +260,29 @@ impl LayoutTree {
             &mut self.text_measurer,
             viewport,
             scroll_offsets,
+            &mut self.cached_snapshot,
+            &mut self.last_scroll_offsets,
+            &mut self.last_intrinsic_vals,
+            ComputeFlags {
+                intrinsic: self.intrinsic_count,
+                subgrid: self.subgrid_count,
+                last_baseline: self.last_baseline_count,
+            },
+            &mut self.structure_dirty,
         )?;
         self.last_stats = snapshot.stats;
         Ok(snapshot)
+    }
+
+    /// Returns a reference to the shared text cache backing this layout tree.
+    #[must_use]
+    pub const fn text_measurer(&self) -> &TextMeasurer {
+        &self.text_measurer
+    }
+    /// Returns a mutable reference to the shared text cache backing this layout tree.
+    #[must_use]
+    pub const fn text_measurer_mut(&mut self) -> &mut TextMeasurer {
+        &mut self.text_measurer
     }
 
     pub(crate) fn entry(&self, id: NodeId) -> Result<&TreeEntry> {

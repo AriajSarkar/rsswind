@@ -5,6 +5,13 @@ use std::collections::HashMap;
 use crate::ir::{DisplayMode, NodeId, OverflowMode, Rect, ResolvedNode, Visibility};
 use crate::ui::{AppState, Node, NodeKind, Role};
 
+/// Screen-reader live-region politeness hint for dynamic notifications (toasts, status).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum A11yLive {
+    Polite,
+    Assertive,
+}
+
 /// Platform-agnostic accessibility node built from a UI [`Node`] and [`ResolvedNode`].
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::struct_excessive_bools)]
@@ -14,6 +21,7 @@ pub struct A11yNode {
     pub name: Option<String>,
     pub value: Option<String>,
     pub placeholder: Option<String>,
+    pub live: Option<A11yLive>,
     pub bounds: Rect,
     pub children: Vec<NodeId>,
     pub focusable: bool,
@@ -154,6 +162,7 @@ fn collect_a11y(
         name,
         value,
         placeholder: node.placeholder.clone(),
+        live: None,
         bounds,
         children,
         focusable,
@@ -221,4 +230,49 @@ pub fn dispatch_a11y_click(tree: &A11yTree, target: NodeId) -> A11yActionOutcome
         clicked: Some(target),
         ..A11yActionOutcome::default()
     }
+}
+
+/// Synthetic `NodeId` bit reserved for polite toast live-region announcements.
+const LIVE_ANNOUNCEMENT_NODE_ID: u64 = 1_u64 << 61;
+
+/// Appends a synthetic polite live-region node carrying an active toast announcement.
+pub fn attach_live_announcement(tree: &mut A11yTree, announcement: Option<&str>) {
+    let Some(msg) = announcement.filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let live_id = NodeId(LIVE_ANNOUNCEMENT_NODE_ID);
+    if let Some(root_node) = tree.nodes.iter_mut().find(|n| n.id == tree.root)
+        && !root_node.children.contains(&live_id)
+    {
+        root_node.children.push(live_id);
+    }
+    tree.nodes.push(A11yNode {
+        id: live_id,
+        role: Role::Label,
+        name: Some(msg.to_owned()),
+        value: Some(msg.to_owned()),
+        placeholder: None,
+        live: Some(A11yLive::Polite),
+        bounds: Rect::ZERO,
+        children: Vec::new(),
+        focusable: false,
+        focused: false,
+        disabled: false,
+        checked: None,
+        indeterminate: false,
+        expanded: None,
+        required: false,
+        read_only: false,
+        invalid: false,
+        numeric_value: None,
+        text_selection: None,
+        clickable: false,
+        editable: false,
+        scrollable: false,
+        horizontal_scrollable: false,
+        scroll_x: 0.0,
+        scroll_x_max: 0.0,
+        scroll_y: 0.0,
+        scroll_y_max: 0.0,
+    });
 }

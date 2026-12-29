@@ -90,6 +90,7 @@ pub(crate) struct BlendPass {
     uniform_buf: wgpu::Buffer,
     width: u16,
     height: u16,
+    pub(super) last_used: u64,
 }
 
 impl BlendPass {
@@ -98,6 +99,7 @@ impl BlendPass {
         width: u16,
         height: u16,
         format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rsswind-blend-wgsl"),
@@ -132,7 +134,7 @@ impl BlendPass {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("rsswind-blend-u"),
@@ -146,6 +148,7 @@ impl BlendPass {
             uniform_buf,
             width,
             height,
+            last_used: 0,
         }
     }
 

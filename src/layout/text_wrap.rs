@@ -196,6 +196,42 @@ pub fn format_list_marker(kind: ListStyleType, index_1based: usize) -> Option<St
     })
 }
 
+pub(super) fn move_cursor_in_layout(
+    layout: &Layout<()>,
+    text: &str,
+    byte_index: usize,
+    forward: bool,
+    by_word: bool,
+) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let clamped = clamp_utf8_boundary(text, byte_index);
+    let cursor = Cursor::from_byte_index(layout, clamped, Affinity::Downstream);
+    let next = match (forward, by_word) {
+        (true, false) => cursor.next_visual(layout),
+        (false, false) => cursor.previous_visual(layout),
+        (true, true) => cursor.next_visual_word(layout),
+        (false, true) => cursor.previous_visual_word(layout),
+    };
+    next.index().min(text.len())
+}
+
+pub(super) fn point_to_byte_in_layout(
+    layout: &Layout<()>,
+    text: &str,
+    x: f32,
+    y: f32,
+    scale: f32,
+) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let eff_scale = sanitize_dpi_scale(scale);
+    let cursor = Cursor::from_point(layout, x * eff_scale, y * eff_scale);
+    clamp_utf8_boundary(text, cursor.index())
+}
+
 impl super::text::TextMeasurer {
     /// Builds a `parley::Layout` honoring CSS `text-indent`.
     pub fn build_layout_with_indent(
@@ -219,7 +255,23 @@ impl super::text::TextMeasurer {
         )
     }
 
-    /// Measures text honoring CSS `text-indent` (uses LRU cache when `text_indent == 0`).
+    /// Measures exact soft-wrapped logical height for `textarea` / `field-sizing: content`.
+    pub fn measure_wrapped_height(&mut self, text: &str, style: &TextStyle, max_width: f32) -> f32 {
+        let min_line = style.line_height.unwrap_or(style.font_size * 1.4).max(0.0);
+        if text.is_empty() {
+            return min_line;
+        }
+        let metrics =
+            self.measure_cached(text, style, Some(max_width.max(1.0)), TextDirection::Auto);
+        let extra = if text.ends_with('\n') {
+            min_line
+        } else {
+            0.0
+        };
+        (metrics.height + extra).max(min_line)
+    }
+
+    /// Measures text honoring CSS `text-indent` through [`super::shared_text_cache::SharedTextCache`].
     pub fn measure_size_with_indent(
         &mut self,
         text: &str,
@@ -227,17 +279,13 @@ impl super::text::TextMeasurer {
         max_advance: Option<f32>,
         text_indent: f32,
     ) -> (f32, f32) {
-        if !text_indent.is_finite() || text_indent.abs() <= 1e-4 {
-            return self.measure_size(text, style, max_advance);
-        }
-        let layout = self.build_layout_with_indent(
+        let m = self.measure_cached_with_indent(
             text,
             style,
             max_advance,
             TextDirection::Auto,
             text_indent,
         );
-        let m = super::text_metrics::extract_metrics(&layout, style.line_height, self.dpi_scale);
         (m.width, m.height)
     }
 }

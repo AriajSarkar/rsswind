@@ -276,16 +276,17 @@
         },
         {
           "id": "typo.decoration-styles",
-          "name": "text-decoration solid/dashed/dotted/double/wavy, from-font & skip-ink",
-          "status": "partial",
+          "name": "text-decoration solid/dashed/dotted/double/wavy, from-font & skip-ink (CPU & GPU)",
+          "status": "verified",
           "tests": [
             "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve",
             "paint::tests_phase2::text_decoration_and_hidpi_text_run_paint",
             "paint::tests_phase7::double_and_wavy_border_and_text_decorations_paint",
             "paint::tests_phase8::display_list_text_bg_clip_ring_and_skip_ink_decoration",
-            "gpu::tests_phase7::gpu_double_border_wavy_decoration_and_scrollbar_active_corner_reserve"
-          ],
-          "note": "All 5 styles and from-font thickness work on CPU & GPU; CPU skip-ink samples the glyph alpha plane (1px neighborhood), while GPU emit_text_decorations does not yet cut out skip-ink gaps."
+            "paint::tests_phase9_hardcore::skip_ink_segments_and_blended_fill_rect_produce_expected_output",
+            "gpu::tests_phase7::gpu_double_border_wavy_decoration_and_scrollbar_active_corner_reserve",
+            "gpu::tests_phase9_parity::phase9_gpu_elliptical_borders_skip_ink_and_3d_perspective"
+          ]
         },
         {
           "id": "typo.wrap-balance-justify-trim",
@@ -366,10 +367,11 @@
             "css::tests_phase8::phase8_mask_gradients_and_explicit_bg_size_parse",
             "paint::tests_phase8::ring_inset_and_background_image_tile_and_text_bg_clip",
             "gpu::tests_phase8::gpu_ring_bg_image_repeat_text_bg_clip_and_indent",
+            "gpu::tests_phase9_parity::phase9_gpu_gradient_blend_bg_space_round_and_fixed",
             "media::raster_decode_bytes_and_base64_data_uri",
             "ui::tests_phase8_media::background_image_data_uri_decodes_into_draw_command"
           ],
-          "note": "Local paths and data: URIs decode via optional media-raster; CPU & GPU render size/position/repeat/origin/attachment. Remote http(s):// fetching is intentionally skipped (offline/DoS safety) and GPU bg_blend_mode on BackgroundImage is deferred."
+          "note": "Local paths and data: URIs decode via optional media-raster; CPU & GPU render size/position/repeat (incl. Space/Round)/origin/Fixed attachment and bg_blend_mode on BackgroundImage. Remote http(s):// fetching is intentionally skipped (offline/DoS safety)."
         },
         {
           "id": "bg.rounded-corners",
@@ -382,16 +384,16 @@
         },
         {
           "id": "bg.borders-styles",
-          "name": "Mixed borders (solid/dashed/dotted/double/wavy) & elliptical miter bevels",
-          "status": "partial",
+          "name": "Mixed borders (solid/dashed/dotted/double/wavy) & elliptical inner cutouts (CPU & GPU)",
+          "status": "verified",
           "tests": [
             "paint::tests_phase2_fx::dashed_dotted_borders_reverse_multi_shadow_and_visibility",
             "paint::tests_phase7::double_and_wavy_border_and_text_decorations_paint",
             "paint::tests_phase8::elliptical_inner_border_and_diagonal_miter_bevels",
             "gpu::tests_parity_effects::gpu_dashed_dotted_non_uniform_borders_and_outline",
-            "gpu::tests_phase7::gpu_double_border_wavy_decoration_and_scrollbar_active_corner_reserve"
-          ],
-          "note": "CPU implements CSS Backgrounds 3 §5.3 elliptical inner border SDF + AA diagonal miter bevels; GPU non-uniform rounded borders remain clipped trapezoids."
+            "gpu::tests_phase7::gpu_double_border_wavy_decoration_and_scrollbar_active_corner_reserve",
+            "gpu::tests_phase9_parity::phase9_gpu_elliptical_borders_skip_ink_and_3d_perspective"
+          ]
         },
         {
           "id": "bg.outline-square-offset",
@@ -498,10 +500,12 @@
           "tests": [
             "paint::tests_phase2_fx::filters_blend_modes_transform_origin_shadow_and_object_position",
             "paint::tests_phase8::non_separable_and_plus_blend_modes_match_w3c_l2",
+            "paint::tests_phase9_hardcore::skip_ink_segments_and_blended_fill_rect_produce_expected_output",
             "gpu::tests_parity_layers::gpu_masks_blend_mode_origin_skew_and_object_position",
-            "gpu::tests_phase8::gpu_non_separable_blend_modes_and_plus_lighter"
+            "gpu::tests_phase8::gpu_non_separable_blend_modes_and_plus_lighter",
+            "gpu::tests_phase9_parity::phase9_gpu_gradient_blend_bg_space_round_and_fixed"
           ],
-          "note": "All 12 separable, hue/saturation/color/luminosity, and plus-darker/plus-lighter work on CPU & GPU WGSL; FillRect does not carry bg_blend_mode and GPU defers bg_blend_mode on FillGradient/BackgroundImage."
+          "note": "All 12 separable, hue/saturation/color/luminosity, and plus-darker/plus-lighter work on CPU & GPU WGSL (incl. FillGradient & BackgroundImage bg_blend_mode); DrawCommand::FillRect does not carry blend_mode."
         },
         {
           "id": "fx.mask-modes",
@@ -520,9 +524,10 @@
           "tests": [
             "css::tests_phase8::phase8_display_bg_mask_blend_and_ring_utilities_resolve",
             "css::tests_phase8::phase8_mask_gradients_and_explicit_bg_size_parse",
-            "paint::tests_phase8::mask_geometry_composite_and_3d_projection"
+            "paint::tests_phase8::mask_geometry_composite_and_3d_projection",
+            "gpu::tests_phase9_parity::phase9_gpu_mask_geometry_and_composite_match_cpu"
           ],
-          "note": "CSS/TW gradient mask builders and CPU mask-{size,position,repeat,origin,clip,composite} work; GPU pooled_layer.rs still defers mask-{size,position,repeat,composite}."
+          "note": "MaskGeomPass implements mask-{size,position,repeat,mode,composite} on GPU alongside CPU; vello_gpu DestIn composites mask alpha in sRGB (~26) whereas CPU blends in linear light (~92) on MaskComposite::Subtract gradients."
         }
       ]
     },
@@ -641,14 +646,14 @@
         },
         {
           "id": "motion.transforms-3d",
-          "name": "CSS 3D transforms & perspective (projective CPU / affine GPU)",
-          "status": "partial",
+          "name": "CSS 3D transforms & perspective (projective inverse-homography CPU & GPU WGSL)",
+          "status": "verified",
           "tests": [
             "css::tests_phase8::phase8_starting_variant_scopes_to_starting_style_and_generated_content",
             "paint::tests_phase8::mask_geometry_composite_and_3d_projection",
-            "gpu::tests_phase8::gpu_lcd_rotated_cache_and_perspective_3d_transform"
-          ],
-          "note": "CPU applies full projective inverse homography (perspective/rotateX/rotateY/translateZ/scaleZ/matrix3d); GPU vello_gpu uses affine projection only (no non-affine trapezoid warp)."
+            "gpu::tests_phase8::gpu_lcd_rotated_cache_and_perspective_3d_transform",
+            "gpu::tests_phase9_parity::phase9_gpu_elliptical_borders_skip_ink_and_3d_perspective"
+          ]
         },
         {
           "id": "motion.will-change",
@@ -822,15 +827,16 @@
         },
         {
           "id": "ui.input-textarea-resize",
-          "name": "input/textarea editing, IME, input_scroll_x, vertical wheel, undo & resize handle",
-          "status": "partial",
+          "name": "input/textarea editing, IME underline, input_scroll_x, wrapped scroll, undo & resize",
+          "status": "verified",
           "tests": [
             "ui::tests_phase5::textarea_multiline_enter_arrows_preferred_col_field_sizing_and_coalesced_undo",
             "ui::tests_phase7_extra::caret_selection_colors_resize_handle_and_transform_keyframes",
             "ui::tests_phase7_extra::empty_copy_cut_readonly_autofocus_focus_within_and_disabled_set_root",
-            "ui::tests_phase8::input_horizontal_scroll_and_textarea_vertical_wheel_scroll"
-          ],
-          "note": "input_scroll_x and textarea vertical wheel scrolling work; textarea wheel scroll estimates content height via value.lines().count() * line_height (no wrapped-line height query)."
+            "ui::tests_phase8::input_horizontal_scroll_and_textarea_vertical_wheel_scroll",
+            "ui::tests_phase9_desktop::ime_preedit_draws_underline_and_wrapped_textarea_scrolls_past_line_count",
+            "ui::tests_phase9_perf::wrapped_textarea_uses_exact_measure_wrapped_height"
+          ]
         },
         {
           "id": "ui.open-popover-dismiss",
@@ -838,6 +844,18 @@
           "status": "verified",
           "tests": [
             "ui::tests_phase8::open_popover_escape_outside_click_and_modal_tab_focus_trap"
+          ]
+        },
+        {
+          "id": "ui.desktop-primitives",
+          "name": "ContextMenu, Tooltip, ToastQueue, internal/file DnD & 10k DataGridState",
+          "status": "verified",
+          "tests": [
+            "ui::tests_phase9_desktop::context_menu_keyboard_skip_disabled_viewport_clamp_and_outside_dismiss",
+            "ui::tests_phase9_desktop::tooltip_delay_reveal_viewport_flip_and_dismiss",
+            "ui::tests_phase9_desktop::toast_queue_caps_entries_expires_by_ttl_and_tracks_live_announcement",
+            "ui::tests_phase9_desktop::internal_dnd_threshold_drop_escape_cancel_and_file_drop_routing",
+            "ui::tests_phase9_desktop::data_grid_10k_rows_keyboard_nav_selection_and_scroll_sync"
           ]
         }
       ]
@@ -882,6 +900,22 @@
             "paint::tests_phase7::display_list_propagates_per_axis_scrollbar_state_to_nested_block",
             "ui::tests_phase7::scrollbar_hover_track_jump_thumb_drag_and_corner_reserve"
           ]
+        },
+        {
+          "id": "gpu.budgets-tight-bbox-leak",
+          "name": "Tight-bbox scratch, idle eviction, byte budgets, SharedTextCache & 1,000-frame Pss drift",
+          "status": "verified",
+          "tests": [
+            "gpu::tests_phase9_budgets::phase9_tight_bbox_scratch_and_idle_eviction",
+            "gpu::tests_phase9_budgets::phase9_cache_byte_budgets_reject_overshoot_and_bound_subpixel_text",
+            "gpu::tests_phase9_budgets::phase9_pipeline_cache_cold_warm_and_canvas_boundaries",
+            "gpu::tests_phase9_budgets::phase9_subpixel_shifted_origin_preserves_backdrop",
+            "gpu::tests_phase9_leak::phase9_gpu_1000_frame_pss_drift_bounded",
+            "paint::tests_phase9_hardcore::cpu_rasterizer_tight_bbox_matches_full_layer_and_saves_memory",
+            "paint::tests_phase9_leak::thousand_frame_cpu_steady_state_pss_drift_stays_bounded",
+            "layout::tests_phase9_hardcore::shared_text_cache_enforces_byte_budget_font_epoch_and_indent_hits",
+            "layout::tests_phase9_hardcore::ten_k_row_churn_and_clean_skip_stay_fast_and_leak_free"
+          ]
         }
       ]
     },
@@ -921,6 +955,16 @@
             "dx::tests::css_reloader_from_file_tracks_imports_and_inspector_uses_cascade_rules",
             "dx::tests_phase7::inspector_respects_specificity_important_layers_and_live_pseudo_state"
           ]
+        },
+        {
+          "id": "shell.clipboard-theme-ime-live",
+          "name": "Persistent rich clipboard, dynamic ime_allowed, Tooltip role & live announcements",
+          "status": "verified",
+          "tests": [
+            "shell::tests_phase9_desktop::clipboard_handle_and_hidden_accesskit_window_attrs_are_safe",
+            "shell::tests_phase9_desktop::ime_allowed_tracks_focus_and_clears_preedit_when_disallowed",
+            "shell::tests_phase9_desktop::tooltip_role_and_polite_live_announcement_map_to_accesskit"
+          ]
         }
       ]
     },
@@ -957,6 +1001,30 @@
             "ui::tests_round3::ui_macro_builds_nested_trees_and_dynamic_children",
             "ui::tests_phase2::ui_macro_supports_semantic_tables_sections_headings_and_focus_attrs",
             "ui::tests_phase5::textarea_multiline_enter_arrows_preferred_col_field_sizing_and_coalesced_undo"
+          ]
+        },
+        {
+          "id": "dx.tw-macros",
+          "name": "Zero-dep compile-time tw! / css_classes! validator (rsswind-macros)",
+          "status": "verified",
+          "tests": [
+            "tests::accepts_valid_tailwind_v4_tokens",
+            "tests::rejects_invalid_tokens",
+            "tw_macro_returns_validated_static_str"
+          ]
+        },
+        {
+          "id": "dx.interner-rule-delta",
+          "name": "CssInterner, StyleKey dedup, incremental RuleIndex delta & ThemeSheet DX",
+          "status": "verified",
+          "tests": [
+            "css::tests_phase9::shared_defaults_reuse_arc_and_direct_palette_lookup_avoids_churn",
+            "css::tests_phase9::interner_enforces_atom_cap_and_falls_back_cleanly",
+            "css::tests_phase9::incremental_rule_index_delta_matches_full_rebuild_and_flags_compaction",
+            "css::tests_phase9::theme_sheet_safelist_source_dir_and_fast_override_tokens",
+            "ui::tests_phase9_perf::ten_k_virtual_grid_deduplicates_style_keys_and_ticks_fast",
+            "ui::tests_phase9_perf::incremental_class_delta_matches_full_stylesheet_rebuild",
+            "ui::tests_phase9_perf::inline_decl_cache_evicts_oldest_quarter_without_full_thrash"
           ]
         }
       ]
@@ -996,16 +1064,26 @@
           "evidence": "Implemented optional zero-cycle crates/rsswind-media v0.1.0 (resvg 0.45.1 + image 0.25.10, zero unsafe, MIT OR Apache-2.0) behind media-svg, media-raster, and media features."
         },
         {
-          "id": "milestone.feature-matrix",
-          "name": "Independent cpu-only, gpu-only, media & all-features QA pass",
+          "id": "milestone.macros-subcrate",
+          "name": "Optional zero-dep rsswind-macros subcrate (tw! & css_classes!)",
           "status": "verified",
-          "evidence": "Independent QA verified fmt, clippy -D warnings, doc -D warnings, all-features 261/261, cpu-only 184/184, gpu-only 218/218 (zero SIGSEGV), rsswind-media 7/7 (+ 4/4 svg, 2/2 raster, packaged 9 files / 13.6 KiB compressed), and rsswind --list excluding temp/.github/coverage/scripts."
+          "tests": [
+            "tests::accepts_valid_tailwind_v4_tokens",
+            "tests::rejects_invalid_tokens",
+            "tw_macro_returns_validated_static_str"
+          ]
+        },
+        {
+          "id": "milestone.feature-matrix",
+          "name": "Independent cpu-only, gpu-only, Lavapipe, media, macros & Windows QA pass",
+          "status": "verified",
+          "evidence": "Phase 9 independent QA verified fmt, clippy -D warnings, doc -D warnings, all-features 300/300, cpu-only 208/208, gpu-only 250/250 (0 SIGSEGV), Lavapipe 48/48, rsswind-media 7/7 (+ 4/4 svg, 2/2 raster), rsswind-macros 4/4, and x86_64-pc-windows-gnu clippy -D warnings PASS."
         },
         {
           "id": "milestone.coverage-card",
           "name": "Canonical test-verified coverage manifest & SVG card",
           "status": "verified",
-          "evidence": "scripts/coverage_report.py validated canonical 14-area manifest against /tmp/rsswind_qa8_opacity_pretty.log with --check exit 0 and .github/assets/coverage.svg XML/visual check."
+          "evidence": "scripts/coverage_report.py validated canonical 14-area manifest against /tmp/rsswind_qa9_pretty.log with --check exit 0 and .github/assets/coverage.svg XML/visual check."
         }
       ]
     }

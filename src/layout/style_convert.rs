@@ -102,7 +102,7 @@ pub fn to_taffy_style(style: &ComputedStyle, effective_zoom: f32) -> Style {
         flex_wrap,
         flex_grow: style.flex_grow,
         flex_shrink: style.flex_shrink,
-        flex_basis: opt_dim_intrinsic(
+        flex_basis: opt_dim_intrinsic_nonneg(
             style.flex_basis,
             style.flex_basis_pct,
             style.flex_basis_intrinsic,
@@ -122,20 +122,25 @@ pub fn to_taffy_style(style: &ComputedStyle, effective_zoom: f32) -> Style {
         grid_column: convert_grid_span(style.grid_column),
         grid_row: convert_grid_span(style.grid_row),
         gap: Size {
-            width: length(style.gap[0] * z),
-            height: length(style.gap[1] * z),
+            width: length(sanitize_nonneg(style.gap[0]) * z),
+            height: length(sanitize_nonneg(style.gap[1]) * z),
         },
         size: Size {
             width: resolve_width(style, z),
-            height: opt_dim_intrinsic(style.height, style.height_pct, style.height_intrinsic, z),
+            height: opt_dim_intrinsic_nonneg(
+                style.height,
+                style.height_pct,
+                style.height_intrinsic,
+                z,
+            ),
         },
         min_size: Size {
-            width: opt_lpa_pct(style.min_width, style.min_width_pct, z),
-            height: opt_lpa_pct(style.min_height, style.min_height_pct, z),
+            width: opt_lpa_pct_nonneg(style.min_width, style.min_width_pct, z),
+            height: opt_lpa_pct_nonneg(style.min_height, style.min_height_pct, z),
         },
         max_size: Size {
-            width: opt_lpa_pct(style.max_width, style.max_width_pct, z),
-            height: opt_lpa_pct(style.max_height, style.max_height_pct, z),
+            width: opt_lpa_pct_nonneg(style.max_width, style.max_width_pct, z),
+            height: opt_lpa_pct_nonneg(style.max_height, style.max_height_pct, z),
         },
         aspect_ratio: style.aspect_ratio.filter(|r| r.is_finite() && *r > 0.0),
         padding: edges_lp(style.padding, z),
@@ -192,7 +197,7 @@ fn resolve_width(style: &ComputedStyle, z: f32) -> Dimension {
     if matches!(style.display, DisplayMode::Inline | DisplayMode::InlineBlock) && auto_w {
         return Dimension::fit_content();
     }
-    opt_dim_intrinsic(style.width, style.width_pct, style.width_intrinsic, z)
+    opt_dim_intrinsic_nonneg(style.width, style.width_pct, style.width_intrinsic, z)
 }
 
 const fn map_display_mode(mode: DisplayMode) -> Display {
@@ -234,7 +239,15 @@ const fn map_overflow(mode: OverflowMode, gutter_stable: bool) -> Overflow {
     }
 }
 
-fn opt_dim_intrinsic(
+fn sanitize_nonneg(x: f32) -> f32 {
+    if x.is_finite() {
+        x.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+fn opt_dim_intrinsic_nonneg(
     px: Option<f32>,
     pct: Option<f32>,
     intrinsic: Option<IntrinsicSize>,
@@ -246,14 +259,21 @@ fn opt_dim_intrinsic(
         Some(IntrinsicSize::FitContent) => return Dimension::fit_content(),
         Some(IntrinsicSize::Auto) | None => {}
     }
-    opt_dim_pct(px, pct, z)
+    opt_dim_pct_nonneg(px, pct, z)
 }
 
-fn opt_dim_pct(px: Option<f32>, pct: Option<f32>, z: f32) -> Dimension {
+fn opt_dim_pct_nonneg(px: Option<f32>, pct: Option<f32>, z: f32) -> Dimension {
     if let Some(p) = pct.filter(|x| x.is_finite()) {
-        return percent(p);
+        return percent(p.max(0.0));
     }
-    px.filter(|x| x.is_finite()).map_or_else(auto, |x| length(x * z))
+    px.filter(|x| x.is_finite()).map_or_else(auto, |x| length(x.max(0.0) * z))
+}
+
+fn opt_lpa_pct_nonneg(px: Option<f32>, pct: Option<f32>, z: f32) -> LengthPercentageAuto {
+    if let Some(p) = pct.filter(|x| x.is_finite()) {
+        return percent(p.max(0.0));
+    }
+    px.filter(|x| x.is_finite()).map_or_else(auto, |x| length(x.max(0.0) * z))
 }
 
 fn opt_lpa_pct(px: Option<f32>, pct: Option<f32>, z: f32) -> LengthPercentageAuto {

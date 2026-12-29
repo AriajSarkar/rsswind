@@ -26,7 +26,7 @@ pub(super) fn is_command_visible_in(cmd: &DrawCommand, viewport: Rect) -> bool {
     clip.is_none_or(|c| overlaps(padded, c) && overlaps(c, viewport))
 }
 
-fn command_bounds(cmd: &DrawCommand) -> Option<(Rect, Option<Rect>, f32)> {
+pub(super) fn command_bounds(cmd: &DrawCommand) -> Option<(Rect, Option<Rect>, f32)> {
     let bounds = match cmd {
         DrawCommand::FillRect {
             rect,

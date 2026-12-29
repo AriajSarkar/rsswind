@@ -12,7 +12,6 @@ use vello_gpu::{
 };
 
 use super::display_list_gpu_backdrop_pass::{BACKDROP_TEXTURE_ID, BackdropScratch, gpu_err};
-use super::display_list_gpu_helpers::make_offscreen_target;
 use super::pooled_pass::{PassCtx, needs_pooled_pass, render_slice_to};
 use super::readback::submit_and_readback_rgba8;
 use super::renderer::GpuRenderer;
@@ -36,19 +35,22 @@ pub(super) fn render_with_backdrop_offscreen(
     gpu.reconfigure(width, height, target_fmt)?;
     let (tex, view) =
         render_intermediate(gpu, width, height, target_fmt, display_list, dpi_scale, None)?;
-    let target =
-        make_offscreen_target(&gpu.device, tex, view, u32::from(width), u32::from(height))?;
+    let mut target = gpu.take_or_create_offscreen_target(u32::from(width), u32::from(height))?;
+    target.texture = tex;
+    target.view = view;
     let encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("rsswind-backdrop-readback"),
     });
-    submit_and_readback_rgba8(
+    let res = submit_and_readback_rgba8(
         &gpu.device,
         &gpu.queue,
         encoder,
         &target,
         width.into(),
         height.into(),
-    )
+    );
+    gpu.offscreen_target = Some(target);
+    res
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -67,7 +69,6 @@ pub(super) fn render_with_backdrop_surface(
     } else {
         format
     };
-    gpu.reconfigure(width, height, scratch_fmt)?;
     let _ = render_intermediate(
         gpu,
         width,
@@ -77,7 +78,9 @@ pub(super) fn render_with_backdrop_surface(
         dpi_scale,
         fallback_clear,
     )?;
-    if scratch_fmt != format {
+    if scratch_fmt == format {
+        gpu.reconfigure(width, height, scratch_fmt)?;
+    } else {
         gpu.reconfigure(width, height, format)?;
     }
     let scratch = gpu.backdrop.as_ref().ok_or_else(|| gpu_err("backdrop scratch missing"))?;
@@ -120,6 +123,10 @@ fn render_intermediate(
 ) -> Result<(wgpu::Texture, wgpu::TextureView)> {
     let scale = sanitize_dpi_scale(dpi_scale);
     gpu.frame_gen = gpu.frame_gen.saturating_add(1);
+    if gpu.frame_gen.is_multiple_of(60) {
+        gpu.trim_idle();
+    }
+    gpu.mark_pipeline_cache_dirty();
     if gpu.image_cache.take_evicted() {
         gpu.cached_bindings = TextureBindings::new();
         gpu.bound_ids.clear();

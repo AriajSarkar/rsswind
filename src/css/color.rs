@@ -23,14 +23,30 @@ pub enum HueInterpolation {
     Decreasing,
 }
 
-/// Parses a CSS color value with CSS custom property resolution.
+/// Parses a CSS color value with CSS custom property resolution (fast path for `--color-*`).
 #[must_use]
 pub fn parse_color_with_vars(
     input: &str,
     current_color: Color,
     vars: &BTreeMap<String, String>,
 ) -> Option<Color> {
-    parse_color(&resolve_vars_cow(input, vars), current_color)
+    let trimmed = input.trim();
+    if let Some(inner) = trimmed.strip_prefix("var(").and_then(|s| s.strip_suffix(')'))
+        && !inner.contains(',')
+        && !inner.contains('(')
+    {
+        let key = inner.trim();
+        if let Some(val) = vars.get(key) {
+            if let Some(direct) = super::palette::palette_color_by_var(key)
+                && val.starts_with("oklch(")
+            {
+                return Some(direct);
+            }
+            return parse_color(&resolve_vars_cow(val, vars), current_color);
+        }
+        return super::palette::palette_color_by_var(key);
+    }
+    parse_color(&resolve_vars_cow(trimmed, vars), current_color)
 }
 
 /// Parses a CSS color string into linear-light sRGB [`Color`].

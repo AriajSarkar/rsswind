@@ -1,11 +1,10 @@
 //! Single-call style resolution, virtualized layout, and display-list rendering for [`AppState`].
 
-use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::css::RuleIndex;
 use crate::error::Result;
-use crate::ir::{Color, ComputedStyle, NodeId, Rect};
+use crate::ir::{Color, Rect};
 use crate::layout::text::sanitize_dpi_scale;
 use crate::layout::{LayoutSnapshot, LayoutTree};
 use crate::paint::{
@@ -16,25 +15,12 @@ use crate::paint::{
 use super::runtime::{AppState, FrameStats};
 use super::runtime_populate::{LayoutBuildCtx, populate_layout_node};
 use super::runtime_style::{
-    build_combined_stylesheet_from_sig, collect_class_signature, sync_clamped_scroll_offsets,
+    apply_class_delta, build_combined_stylesheet_from_sig, collect_class_signature,
+    sync_clamped_scroll_offsets,
 };
+use super::runtime_style_resolve::collect_prev_snapshots;
 
 const SYNTHETIC_ID_BASE: u64 = u64::MAX - 1_000_000;
-
-fn collect_prev_snapshots(
-    resolved: &[crate::ir::ResolvedNode],
-    skip: &std::collections::HashSet<NodeId>,
-) -> (HashMap<NodeId, Rect>, HashMap<NodeId, ComputedStyle>) {
-    let mut bounds = HashMap::with_capacity(resolved.len());
-    let mut styles = HashMap::with_capacity(resolved.len());
-    for n in resolved {
-        if !skip.contains(&n.id) {
-            bounds.insert(n.id, n.bounds);
-            styles.insert(n.id, n.style.clone());
-        }
-    }
-    (bounds, styles)
-}
 
 impl AppState {
     /// Resolves CSS + Tailwind styles, runs `taffy`/`parley` layout with unified scroll offsets,
@@ -73,8 +59,9 @@ impl AppState {
         let css_ms = t_start.elapsed().as_secs_f32() * 1000.0;
         let t_layout = Instant::now();
         let reuse_styles = !sheet_rebuilt && self.cached_style_epoch == self.style_cache_epoch;
+        self.style_cache.advance_frame();
         if !reuse_styles {
-            self.node_style_cache.clear();
+            self.style_cache.clear_all();
             self.cached_style_epoch = self.style_cache_epoch;
         }
         let (Some(combined), Some(rule_index)) =
@@ -87,18 +74,13 @@ impl AppState {
             collect_prev_snapshots(&self.resolved, &self.skip_prev_state_ids);
         self.skip_prev_state_ids.clear();
         self.live_node_ids.clear();
-        if self.inline_decl_cache.len() > 512 {
-            self.inline_decl_cache.clear();
-        }
         let mut containers = Vec::new();
         let mut ctx = LayoutBuildCtx {
             sheet: combined,
             rule_index,
             has_sibling_comb: self.cached_has_sibling_comb,
-            has_descendant_pseudo: combined
-                .cascade_rules
-                .iter()
-                .any(|r| r.selector.contains(":has(")),
+            has_descendant_pseudo: self.cached_has_descendant_pseudo,
+            has_exact_nth: self.cached_has_exact_nth,
             reuse_styles,
             env: &self.media_env,
             pseudo_states: &self.pseudo_states,
@@ -114,12 +96,12 @@ impl AppState {
             anim_overrides: &self.anim_overrides,
             started_anims: &mut self.started_anims,
             inline_cache: &mut self.inline_decl_cache,
-            style_cache: &mut self.node_style_cache,
+            style_cache: &mut self.style_cache,
             candidate_buf: &mut self.rule_bucket_scratch,
             live_ids: &mut self.live_node_ids,
             containers: &mut containers,
             synthetic_id: SYNTHETIC_ID_BASE,
-            images: HashMap::new(),
+            images: std::collections::HashMap::new(),
             diagnostics: Vec::new(),
             tree: &mut self.layout_tree,
         };
@@ -128,7 +110,7 @@ impl AppState {
         let mut images = ctx.images;
         self.diagnostics = ctx.diagnostics;
         self.layout_tree.retain_nodes(&self.live_node_ids);
-        self.node_style_cache.retain(|id, _| self.live_node_ids.contains(id));
+        self.style_cache.retain_nodes(&self.live_node_ids);
         self.layout_tree.set_root(self.root.node_id)?;
 
         let viewport = Rect {
@@ -168,14 +150,42 @@ impl AppState {
         } else {
             self.cached_classes_sig.clone()
         };
-        if !self.style_cache_dirty && self.cached_sheet.is_some() && sig == self.cached_classes_sig
+        if !self.style_cache_dirty
+            && let (Some(combined), Some(rule_index)) =
+                (self.cached_sheet.as_mut(), self.cached_rule_index.as_mut())
         {
-            return false;
+            let mut flags = (
+                self.cached_has_sibling_comb,
+                self.cached_has_descendant_pseudo,
+                self.cached_has_exact_nth,
+            );
+            let (changed, needs_compact) = apply_class_delta(
+                &self.stylesheet,
+                &sig,
+                combined,
+                rule_index,
+                &mut self.cached_classes_sig,
+                &mut self.unexpanded_classes,
+                &mut flags,
+            );
+            (
+                self.cached_has_sibling_comb,
+                self.cached_has_descendant_pseudo,
+                self.cached_has_exact_nth,
+            ) = flags;
+            if !changed {
+                return false;
+            }
+            if !needs_compact {
+                return true;
+            }
         }
-        let (combined, unexpanded, has_sib) =
+        let (combined, unexpanded, (sib, desc, exact_nth)) =
             build_combined_stylesheet_from_sig(&sig, &self.stylesheet);
         self.unexpanded_classes = unexpanded;
-        self.cached_has_sibling_comb = has_sib;
+        self.cached_has_sibling_comb = sib;
+        self.cached_has_descendant_pseudo = desc;
+        self.cached_has_exact_nth = exact_nth;
         self.cached_rule_index = Some(RuleIndex::from_stylesheet(&combined));
         self.cached_sheet = Some(combined);
         self.cached_classes_sig = sig;

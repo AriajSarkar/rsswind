@@ -35,7 +35,7 @@ pub(crate) fn wavy_segment_path(x0: f64, x1: f64, y: f64, thickness: f64) -> Bez
     path
 }
 
-fn expand_radii(radii: CornerRadii, delta: f32, preserve_zero: bool) -> CornerRadii {
+pub(super) fn expand_radii(radii: CornerRadii, delta: f32, preserve_zero: bool) -> CornerRadii {
     let adj = |r: f32| {
         if preserve_zero && r <= 0.05 {
             0.0
@@ -99,9 +99,6 @@ pub(crate) fn draw_borders(scene: &mut Scene, rect: Rect, radii: CornerRadii, bo
         return;
     }
     let rounded = has_radius(radii);
-    if rounded {
-        scene.push_clip_path(&rounded_path(rect, radii));
-    }
     let (x0, y0) = (f64::from(rect.x), f64::from(rect.y));
     let (x1, y1) = (x0 + f64::from(rect.width.max(0.0)), y0 + f64::from(rect.height.max(0.0)));
     let sw = |s: BorderSide| {
@@ -113,6 +110,18 @@ pub(crate) fn draw_borders(scene: &mut Scene, rect: Rect, radii: CornerRadii, bo
     };
     let (tw, rw, bw, lw) =
         (sw(borders.top), sw(borders.right), sw(borders.bottom), sw(borders.left));
+    if rounded {
+        let mut ring = rounded_path(rect, radii);
+        #[allow(clippy::cast_possible_truncation)]
+        let ws = [tw as f32, rw as f32, bw as f32, lw as f32];
+        ring.extend(
+            super::display_list_gpu_helpers::elliptical_inner_path(rect, radii, ws)
+                .elements()
+                .iter()
+                .copied(),
+        );
+        scene.push_clip_path(&ring);
+    }
     draw_side_poly(
         scene,
         borders.top,
@@ -171,9 +180,9 @@ fn draw_side_poly(
     }
     let mut path = BezPath::new();
     path.move_to(pts[0]);
-    path.line_to(pts[1]);
-    path.line_to(pts[2]);
-    path.line_to(pts[3]);
+    for pt in &pts[1..] {
+        path.line_to(*pt);
+    }
     path.close_path();
     scene.fill_path(&path);
 }
@@ -224,8 +233,7 @@ pub(super) fn encode_scrollbar_cmd(scene: &mut Scene, cmd: &crate::paint::DrawCo
             clip,
         } => {
             let st = st_of(*h, *a);
-            let g = compute_vertical_scrollbar_ex(*vp, *ch, *sy, *style, st, *rc);
-            (g, *style, st, *clip)
+            (compute_vertical_scrollbar_ex(*vp, *ch, *sy, *style, st, *rc), *style, st, *clip)
         }
         DrawCommand::OverlayScrollbarH {
             viewport: vp,
@@ -238,8 +246,7 @@ pub(super) fn encode_scrollbar_cmd(scene: &mut Scene, cmd: &crate::paint::DrawCo
             clip,
         } => {
             let st = st_of(*h, *a);
-            let g = compute_horizontal_scrollbar_ex(*vp, *cw, *sx, *style, st, *rc);
-            (g, *style, st, *clip)
+            (compute_horizontal_scrollbar_ex(*vp, *cw, *sx, *style, st, *rc), *style, st, *clip)
         }
         _ => return,
     };
@@ -258,41 +265,11 @@ pub(super) fn encode_scrollbar_cmd(scene: &mut Scene, cmd: &crate::paint::DrawCo
     });
 }
 
-fn expand_rect(rect: Rect, expand: f32) -> Rect {
+pub(super) fn expand_rect(rect: Rect, expand: f32) -> Rect {
     Rect {
         x: rect.x - expand,
         y: rect.y - expand,
         width: (rect.width + expand * 2.0).max(0.0),
         height: (rect.height + expand * 2.0).max(0.0),
     }
-}
-
-pub(super) fn encode_ring(
-    scene: &mut Scene,
-    rect: Rect,
-    radii: CornerRadii,
-    ring: crate::ir::RingSpec,
-    clip: Option<Rect>,
-) {
-    if ring.width <= 0.0 && ring.offset_width <= 0.0 {
-        return;
-    }
-    with_clip(scene, clip, |s| {
-        if ring.offset_width > 0.0 && ring.offset_color.a > 0.0 && !ring.inset {
-            let e = ring.offset_width * 0.5;
-            s.set_paint(to_alpha_color(ring.offset_color));
-            s.set_stroke(Stroke::new(f64::from(ring.offset_width)));
-            s.stroke_path(&rounded_path(expand_rect(rect, e), expand_radii(radii, e, true)));
-        }
-        if ring.width > 0.0 && ring.color.a > 0.0 {
-            let d = if ring.inset {
-                -(ring.offset_width + ring.width * 0.5)
-            } else {
-                ring.offset_width + ring.width * 0.5
-            };
-            s.set_paint(to_alpha_color(ring.color));
-            s.set_stroke(Stroke::new(f64::from(ring.width)));
-            s.stroke_path(&rounded_path(expand_rect(rect, d), expand_radii(radii, d, true)));
-        }
-    });
 }

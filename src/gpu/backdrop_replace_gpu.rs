@@ -47,6 +47,7 @@ pub(crate) struct BackdropReplacePass {
     pub(super) mask_view: wgpu::TextureView,
     width: u16,
     height: u16,
+    pub(super) last_used: u64,
 }
 
 impl BackdropReplacePass {
@@ -55,6 +56,7 @@ impl BackdropReplacePass {
         width: u16,
         height: u16,
         format: wgpu::TextureFormat,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rsswind-bd-replace-wgsl"),
@@ -89,7 +91,7 @@ impl BackdropReplacePass {
                 })],
             }),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("rsswind-bd-replace-u"),
@@ -105,7 +107,13 @@ impl BackdropReplacePass {
             mask_view,
             width,
             height,
+            last_used: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn scratch_bytes(&self) -> usize {
+        usize::from(self.width) * usize::from(self.height) * 4
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -14,7 +14,7 @@ use super::pipeline_cache;
 pub use super::readback::{
     RenderPath, SceneRenderOutput, encode_boxes_scene, render_scene_gpu_or_cpu,
 };
-use super::readback::{checked_axis, create_offscreen_target, submit_and_readback_rgba8};
+use super::readback::{checked_axis, submit_and_readback_rgba8};
 use super::text_cache::GpuTextCache;
 use crate::error::{Result, RsswindError};
 use crate::ir::Color;
@@ -26,7 +26,7 @@ pub struct GpuRenderer {
     pub(crate) queue: wgpu::Queue,
     adapter_info: SelectedAdapterInfo,
     raw_adapter_info: wgpu::AdapterInfo,
-    pipeline_cache: Option<wgpu::PipelineCache>,
+    pub(crate) pipeline_cache: Option<wgpu::PipelineCache>,
     cache_path: Option<PathBuf>,
     pub(crate) renderer: Renderer,
     pub(crate) resources: Resources,
@@ -36,10 +36,12 @@ pub struct GpuRenderer {
     pub(crate) text_cache: GpuTextCache,
     pub(crate) image_cache: GpuImageCache,
     pub(crate) scene: Option<Scene>,
-    pub(crate) backdrop: Option<super::display_list_gpu_backdrop_pass::BackdropScratch>,
+    pub(crate) backdrop: Option<super::backdrop_scratch::BackdropScratch>,
     pub(crate) cached_bindings: TextureBindings,
     pub(crate) bound_ids: HashSet<TextureId>,
     pub(crate) frame_gen: u64,
+    pub(crate) offscreen_target: Option<super::readback::OffscreenTarget>,
+    pub(crate) pipeline_cache_dirty: bool,
 }
 
 impl GpuRenderer {
@@ -58,8 +60,8 @@ impl GpuRenderer {
     ) -> Result<Self> {
         if width == 0 || height == 0 {
             return Err(RsswindError::InvalidCanvasSize {
-                width: u32::from(width),
-                height: u32::from(height),
+                width: width.into(),
+                height: height.into(),
             });
         }
         let required_features = pipeline_cache::device_features_for_adapter(&acquired.adapter);
@@ -69,7 +71,9 @@ impl GpuRenderer {
             required_limits: acquired.adapter.limits(),
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
             // Favor compact sub-allocation slabs for 2D UI workloads (especially shared iGPU RAM).
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            memory_hints: wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size: (4 * 1024 * 1024)..(16 * 1024 * 1024),
+            },
             trace: wgpu::Trace::Off,
         };
         let (device, queue) =
@@ -106,6 +110,8 @@ impl GpuRenderer {
             cached_bindings: TextureBindings::new(),
             bound_ids: HashSet::new(),
             frame_gen: 0,
+            offscreen_target: None,
+            pipeline_cache_dirty: false,
         })
     }
 
@@ -133,7 +139,7 @@ impl GpuRenderer {
         &self.adapter_info
     }
 
-    /// Returns whether the active adapter is hardware-accelerated or software rasterized.
+    /// Returns `GpuHardware` or `GpuSoftware` for the active adapter.
     #[must_use]
     pub const fn render_path(&self) -> RenderPath {
         if matches!(self.adapter_info.kind, AdapterKind::SoftwareCpu) {
@@ -156,8 +162,8 @@ impl GpuRenderer {
     ) -> Result<()> {
         if width == 0 || height == 0 {
             return Err(RsswindError::InvalidCanvasSize {
-                width: u32::from(width),
-                height: u32::from(height),
+                width: width.into(),
+                height: height.into(),
             });
         }
         if self.target_config.width == width
@@ -196,7 +202,6 @@ impl GpuRenderer {
     /// Renders `boxes` offscreen and reads back straight RGBA8 pixels.
     ///
     /// # Errors
-    ///
     /// Returns [`RsswindError::Gpu`] if rendering or readback mapping fails.
     pub fn render_boxes_offscreen(
         &mut self,
@@ -224,7 +229,7 @@ impl GpuRenderer {
             self.target_config.height,
             wgpu::TextureFormat::Rgba8Unorm,
         )?;
-        let target = create_offscreen_target(&self.device, width, height)?;
+        let target = self.take_or_create_offscreen_target(width, height)?;
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("rsswind-offscreen-encoder"),
         });
@@ -238,7 +243,10 @@ impl GpuRenderer {
             &TextureBindings::new(),
             &mut encoder,
         )?;
-        submit_and_readback_rgba8(&self.device, &self.queue, encoder, &target, width, height)
+        let res =
+            submit_and_readback_rgba8(&self.device, &self.queue, encoder, &target, width, height);
+        self.offscreen_target = Some(target);
+        res
     }
 
     /// Renders `boxes` into an acquired window `wgpu::SurfaceTexture` (caller calls `.present()`).

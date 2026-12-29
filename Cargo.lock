@@ -3203,7 +3203,7 @@ dependencies = [
 
 [[package]]
 name = "rsswind"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -3215,6 +3215,7 @@ dependencies = [
  "notify",
  "parley",
  "pollster",
+ "rsswind-macros",
  "rsswind-media",
  "taffy",
  "thiserror 2.0.24",
@@ -3225,8 +3226,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsswind-macros"
+version = "0.2.0"
+
+[[package]]
 name = "rsswind-media"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "resvg",

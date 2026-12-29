@@ -81,6 +81,16 @@ impl AppState {
     pub const fn last_frame_stats(&self) -> FrameStats {
         self.last_frame_stats
     }
+    /// Returns `(unique_entries, approx_bytes)` retained in the deduplicated `StyleCache`.
+    #[must_use]
+    pub fn style_cache_stats(&self) -> (usize, usize) {
+        self.style_cache.stats()
+    }
+    /// Returns the number of entries retained in the bounded inline declaration cache.
+    #[must_use]
+    pub fn inline_cache_len(&self) -> usize {
+        self.inline_decl_cache.len()
+    }
     #[must_use]
     pub const fn last_display_list(&self) -> Option<&DisplayList> {
         self.last_display_list.as_ref()

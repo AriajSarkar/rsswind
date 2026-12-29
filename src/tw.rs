@@ -115,3 +115,102 @@ pub fn img(image: Arc<RgbaImage>, classes: &str) -> Node {
 pub fn icon(glyph: impl Into<String>, classes: &str) -> Node {
     ui::icon(glyph).class(classes)
 }
+
+/// Typed zero-overhead Tailwind v4 palette family tokens for autocomplete-friendly builders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TwPalette {
+    Slate,
+    Gray,
+    Zinc,
+    Neutral,
+    Stone,
+    Red,
+    Orange,
+    Amber,
+    Yellow,
+    Lime,
+    Green,
+    Emerald,
+    Teal,
+    Cyan,
+    Sky,
+    Blue,
+    Indigo,
+    Violet,
+    Purple,
+    Fuchsia,
+    Pink,
+    Rose,
+}
+
+impl TwPalette {
+    /// Returns the lowercase Tailwind CSS v4 family name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Slate => "slate",
+            Self::Gray => "gray",
+            Self::Zinc => "zinc",
+            Self::Neutral => "neutral",
+            Self::Stone => "stone",
+            Self::Red => "red",
+            Self::Orange => "orange",
+            Self::Amber => "amber",
+            Self::Yellow => "yellow",
+            Self::Lime => "lime",
+            Self::Green => "green",
+            Self::Emerald => "emerald",
+            Self::Teal => "teal",
+            Self::Cyan => "cyan",
+            Self::Sky => "sky",
+            Self::Blue => "blue",
+            Self::Indigo => "indigo",
+            Self::Violet => "violet",
+            Self::Purple => "purple",
+            Self::Fuchsia => "fuchsia",
+            Self::Pink => "pink",
+            Self::Rose => "rose",
+        }
+    }
+
+    /// Resolves this palette family and shade directly to a linear-light [`crate::ir::Color`].
+    #[must_use]
+    pub fn color(self, shade: u16) -> Option<crate::ir::Color> {
+        crate::css::palette_color(self.as_str(), shade)
+    }
+
+    /// Formats a `bg-<family>-<shade>` Tailwind utility class string.
+    #[must_use]
+    pub fn bg(self, shade: u16) -> String {
+        format!("bg-{}-{shade}", self.as_str())
+    }
+
+    /// Formats a `text-<family>-<shade>` Tailwind utility class string.
+    #[must_use]
+    pub fn text(self, shade: u16) -> String {
+        format!("text-{}-{shade}", self.as_str())
+    }
+
+    /// Formats a `border-<family>-<shade>` Tailwind utility class string.
+    #[must_use]
+    pub fn border(self, shade: u16) -> String {
+        format!("border-{}-{shade}", self.as_str())
+    }
+}
+
+/// Joins non-empty Tailwind class fragments with single spaces.
+#[must_use]
+pub fn cx(parts: &[&str]) -> String {
+    let mut out = String::new();
+    for &part in parts {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(trimmed);
+    }
+    out
+}

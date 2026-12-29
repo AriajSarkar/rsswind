@@ -238,3 +238,42 @@ pub fn progress(value: f32, max: f32) -> Node {
     node.tag = Some("progress".to_owned());
     node.progress_value(value, max)
 }
+
+impl Node {
+    /// Sets hover tooltip text shown after the runtime tooltip delay.
+    #[must_use]
+    pub fn tooltip(mut self, text: impl Into<String>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
+    /// Marks this node as internally draggable with an arbitrary UTF-8 payload tag.
+    #[must_use]
+    pub fn draggable(mut self, payload: impl Into<String>) -> Self {
+        self.draggable_payload = Some(payload.into());
+        self
+    }
+    /// Registers a handler invoked when an internal draggable node is dropped here.
+    #[must_use]
+    pub fn on_drop<F: Fn(NodeId, &str) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.on_drop = Some(Arc::new(f));
+        self
+    }
+    /// Registers a handler invoked when external OS files are dropped on this node.
+    #[must_use]
+    pub fn on_file_drop<F: Fn(&[std::path::PathBuf]) + Send + Sync + 'static>(
+        mut self,
+        f: F,
+    ) -> Self {
+        self.on_file_drop = Some(Arc::new(f));
+        self
+    }
+    /// Registers a handler invoked when external OS files hover over this node.
+    #[must_use]
+    pub fn on_file_hover<F: Fn(&[std::path::PathBuf]) + Send + Sync + 'static>(
+        mut self,
+        f: F,
+    ) -> Self {
+        self.on_file_hover = Some(Arc::new(f));
+        self
+    }
+}
