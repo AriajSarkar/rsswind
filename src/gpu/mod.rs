@@ -89,7 +89,7 @@ mod tests_effects;
 #[cfg(test)]
 #[path = "test/parity.rs"]
 mod tests_parity;
-#[cfg(all(test, feature = "gpu"))]
+#[cfg(all(test, feature = "gpu", target_os = "linux"))]
 pub(crate) use self::tests_parity::gpu_test_lock;
 #[cfg(test)]
 #[path = "test/parity_effects.rs"]
