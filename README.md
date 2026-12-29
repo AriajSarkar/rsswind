@@ -9,24 +9,27 @@ Direct GPU-rendered CSS and Tailwind CSS v4 UI engine for Rust — zero WebView,
 
 ![Coverage](https://raw.githubusercontent.com/AriajSarkar/rsswind/main/.github/assets/coverage.svg)
 
-## Status
+## Documentation
 
-Basic README only — full documentation is on hold while the API stabilizes.
+- **Site:** [ariajsarkar.github.io/rsswind](https://ariajsarkar.github.io/rsswind/) (deployed after each release)
+- **LLM index:** [llms.txt](https://ariajsarkar.github.io/rsswind/llms.txt) · [llms-full.txt](https://ariajsarkar.github.io/rsswind/llms-full.txt)
+- **Rustdoc:** [docs.rs/rsswind](https://docs.rs/rsswind)
 
 ## Install
 
 ```toml
 [dependencies]
-rsswind = "0.1.0"
+rsswind = "0.2.0"
 ```
 
-With optional hardware GPU, window shell, or SVG/raster decoding:
+With optional hardware GPU, window shell, compile-time class validation macros, or SVG/raster decoding:
 
 ```toml
 [dependencies]
-rsswind = { version = "0.1.0", features = ["shell", "media"] }
-# Or use the standalone media subcrate directly:
-rsswind-media = "0.1.0"
+rsswind = { version = "0.2.0", features = ["shell", "macros", "media"] }
+# Or use the standalone subcrates directly:
+rsswind-macros = "0.2.0"
+rsswind-media = "0.2.0"
 ```
 
 ## Feature Flags
@@ -36,6 +39,7 @@ rsswind-media = "0.1.0"
 | `cpu` | Yes | Deterministic `vello_cpu` software renderer |
 | `gpu` | No | `wgpu 30` + `vello_gpu` renderer & guarded `PipelineCache` |
 | `shell` | No | Enables `gpu` + `winit`, `accesskit_winit`, `arboard`, `cursor-icon`, `notify` |
+| `macros` | No | Zero-dependency compile-time `tw!` & `css_classes!` validators (`rsswind-macros`) |
 | `media-svg` | No | Opt-in SVG rendering via `rsswind-media/svg` (`resvg`) |
 | `media-raster` | No | Opt-in PNG/JPEG/WebP/GIF & `data:` URI decoding via `rsswind-media/raster` (`image`) |
 | `media` | No | Enables `media-svg` + `media-raster` |
