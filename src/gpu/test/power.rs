@@ -84,9 +84,9 @@ fn pci_sysfs_runtime_status_detects_active_and_suspended_without_waking() {
     let root = std::env::temp_dir().join(format!("rsswind_pci_power_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     for (slot, class, vendor, device, status) in [
-        ("0000:00:02.0", "0x030000\n", "0x8086\n", "0x46a6\n", "active\n"),
-        ("0000:01:00.0", "0x030000\n", "0x10de\n", "0x25e2\n", "suspended\n"),
-        ("0000:02:00.0", "0x010802\n", "0x10de\n", "0x25e2\n", "active\n"),
+        ("0000_00_02.0", "0x030000\n", "0x8086\n", "0x46a6\n", "active\n"),
+        ("0000_01_00.0", "0x030000\n", "0x10de\n", "0x25e2\n", "suspended\n"),
+        ("0000_02_00.0", "0x010802\n", "0x10de\n", "0x25e2\n", "active\n"),
     ] {
         let dir = root.join(slot).join("power");
         assert!(std::fs::create_dir_all(&dir).is_ok());
@@ -96,12 +96,12 @@ fn pci_sysfs_runtime_status_detects_active_and_suspended_without_waking() {
         let _ = std::fs::write(dir.join("runtime_status"), status);
     }
 
-    assert!(is_pci_gpu_active_in(&root, 0x8086, 0x46a6, "0000:00:02.0"));
-    assert!(!is_pci_gpu_active_in(&root, 0x10de, 0x25e2, "0000:01:00.0"));
+    assert!(is_pci_gpu_active_in(&root, 0x8086, 0x46a6, "0000_00_02.0"));
+    assert!(!is_pci_gpu_active_in(&root, 0x10de, 0x25e2, "0000_01_00.0"));
     // Non-display class sharing vendor/device must be ignored during fallback scan.
     assert!(!is_pci_gpu_active_in(&root, 0x10de, 0x25e2, ""));
     // Traversal slot falls back safely instead of escaping sysfs_root.
-    assert!(!is_pci_gpu_active_in(&root, 0x10de, 0x25e2, "../0000:00:02.0"));
+    assert!(!is_pci_gpu_active_in(&root, 0x10de, 0x25e2, "../0000_00_02.0"));
     assert!(!is_pci_gpu_active_in(&root.join("missing"), 0x8086, 0x46a6, ""));
     let _ = std::fs::remove_dir_all(&root);
 }
